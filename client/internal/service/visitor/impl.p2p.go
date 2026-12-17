@@ -62,7 +62,7 @@ func (svc *P2P) Start() error {
 			return err
 		}
 		return nil
-	case <-time.After(2 * time.Second):
+	case <-time.After(startGrace):
 		return nil
 	}
 }

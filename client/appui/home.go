@@ -285,8 +285,19 @@ func serviceCard(cx *core.Scope, nav *base.Nav[Route], st *State, item func() Se
 	}
 }
 
-// toggleService 启动或停止一条服务。启动会阻塞，必须在后台跑。
+// toggleService 启动或停止一条服务。
+// 启动要连服务器、解析配置，可能要一到两秒；开关先乐观地立刻翻转，别让用户干等，
+// 真正的启停放后台。失败时下面 reload 会读回真实状态，把开关自动回滚。
 func toggleService(cx *core.Scope, st *State, s Service, on bool) {
+	snapshot := append([]Service(nil), st.services.Get()...)
+	for i := range snapshot {
+		if snapshot[i].Kind == s.Kind && snapshot[i].Key == s.Key {
+			snapshot[i].Running = on
+			break
+		}
+	}
+	st.services.Set(snapshot)
+
 	st.post(cx,
 		func() error { return SetRunning(s.Kind, s.Key, on) },
 		func(err error) {

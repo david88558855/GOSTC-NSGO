@@ -287,12 +287,15 @@ func (st *State) post(cx *core.Scope, work func() error, done func(error)) {
 	}()
 }
 
+// toastDuration 是提示停留时长。默认 5 秒偏长，3 秒足够看清又不会挡着界面。
+const toastDuration = 3 * time.Second
+
 // notify 弹一条提示。
 func (st *State) notify(cx *core.Scope, msg string) {
-	st.toaster.Show(ui.ToastContent{Title: msg})
+	st.toaster.Show(ui.ToastContent{Title: msg, Duration: toastDuration})
 }
 
 // notifyError 弹一条错误提示。
 func (st *State) notifyError(cx *core.Scope, msg string) {
-	st.toaster.Show(ui.ToastContent{Title: msg, Type: ui.ToastError})
+	st.toaster.Show(ui.ToastContent{Title: msg, Type: ui.ToastError, Duration: toastDuration})
 }

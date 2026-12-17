@@ -14,8 +14,9 @@ import (
 )
 
 // startGrace 是 Start 等首次连接结果的时间：连上了就返回 nil，
-// 两秒内连不上也先返回 nil（后台继续连），首次就报错则立刻把错误交给界面。
-const startGrace = 2 * time.Second
+// 短时间内连不上也先返回 nil（后台继续连），首次就报错则立刻把错误交给界面。
+// UI 开关已改成乐观更新，不必在这里久等；缩短到 600ms 只为尽快把结果交给界面。
+const startGrace = 600 * time.Millisecond
 
 type Client struct {
 	key          string

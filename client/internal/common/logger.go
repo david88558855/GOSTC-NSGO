@@ -43,7 +43,7 @@ func (cl *CircularLogger) AddLog(tp, message string) {
 		Message:   message,
 		Type:      tp,
 	}
-	
+
 	if strings.HasSuffix(message, "\n") {
 		fmt.Print(fmt.Sprintf("[GOSTC LOG] %s", message))
 	} else {

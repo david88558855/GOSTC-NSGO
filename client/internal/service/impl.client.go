@@ -13,13 +13,16 @@ import (
 	"time"
 )
 
+// startGrace 是 Start 等首次连接结果的时间：连上了就返回 nil，
+// 两秒内连不上也先返回 nil（后台继续连），首次就报错则立刻把错误交给界面。
+const startGrace = 2 * time.Second
+
 type Client struct {
 	key          string
 	generate     common.GenerateUrl
-	core         service.Service
 	svcMap       *sync.Map
 	svcUpdateMap *sync.Map
-	stopFunc     func()
+	life         Lifecycle
 }
 
 func NewClient(url common.GenerateUrl, key string) *Client {
@@ -31,29 +34,48 @@ func NewClient(url common.GenerateUrl, key string) *Client {
 	}
 }
 
-func (svc *Client) Start() (err error) {
-	if State.Get(svc.key) {
+// stateKey 是这条服务在运行状态表里的键，带类型前缀，避免与隧道互相覆盖。
+func (svc *Client) stateKey() string { return ClientStateKey(svc.key) }
+
+func (svc *Client) Start() error {
+	if !State.Begin(svc.stateKey()) {
 		return errors.New("客户端已在运行中")
 	}
+	gen := svc.life.Begin()
+
+	first := make(chan error, 1)
 	go func() {
-		State.Set(svc.key, true)
-		err = svc.run()
-		for State.Get(svc.key) {
-			if err = svc.run(); err != nil {
+		err := svc.run(gen)
+		select {
+		case first <- err:
+		default:
+		}
+		// 连上之后又断开：只要这一代还在，就每 5 秒重连一次。
+		for svc.life.Current(gen) && State.Get(svc.stateKey()) {
+			if err := svc.run(gen); err != nil {
 				common.Logger.AddLog("client", svc.key+"客户端连接异常断开，等待5秒重试，err:"+err.Error())
 				time.Sleep(time.Second * 5)
 			}
 		}
 	}()
-	time.Sleep(time.Second * 2)
-	return err
+
+	select {
+	case err := <-first:
+		if err != nil {
+			// 首次连接就失败：停掉这一代，把错误交给界面，界面上的开关保持关闭。
+			svc.life.Stop()
+			State.Set(svc.stateKey(), false)
+			return err
+		}
+		return nil
+	case <-time.After(startGrace):
+		return nil
+	}
 }
 
 func (svc *Client) Stop() {
-	State.Set(svc.key, false)
-	if svc.stopFunc != nil {
-		svc.stopFunc()
-	}
+	State.Set(svc.stateKey(), false)
+	svc.life.Stop()
 	svc.svcMap.Range(func(key, value any) bool {
 		service.Del(key.(string))
 		return true
@@ -61,10 +83,10 @@ func (svc *Client) Stop() {
 }
 
 func (svc *Client) IsRunning() bool {
-	return State.Get(svc.key)
+	return State.Get(svc.stateKey())
 }
 
-func (svc *Client) run() (err error) {
+func (svc *Client) run(gen int) error {
 	if svc.key == "" {
 		return errors.New("please entry key")
 	}
@@ -76,11 +98,18 @@ func (svc *Client) run() (err error) {
 	if err != nil {
 		return err
 	}
-	//client.Keepalive(time.Second * 15)
+	// run 返回时一定要把连接收掉，否则 arpc 会在后台继续重连，
+	// 下一轮 run 又建一条连接，服务器上就挂着两条。
+	defer client.Stop()
+
 	client.Handler.SetReadTimeout(time.Second * 50)
-	var stopChan = make(chan struct{})
+	// 带缓冲且不阻塞：断开事件可能早于读它的人，也可能来两次。
+	stopChan := make(chan struct{}, 1)
 	client.Handler.HandleDisconnected(func(client *arpc.Client) {
-		stopChan <- struct{}{}
+		select {
+		case stopChan <- struct{}{}:
+		default:
+		}
 	})
 	// 连接成功，发送注册请求
 	client.Handler.HandleConnected(func(client *arpc.Client) {
@@ -90,12 +119,12 @@ func (svc *Client) run() (err error) {
 		}
 		var reply string
 		if err := client.Call("rpc/client/reg", data, &reply, time.Second*5); err != nil {
+			common.Logger.AddLog("client", svc.key+"注册失败："+err.Error())
 			client.Stop()
 			return
 		}
 		if reply != "success" {
-			err = errors.New(reply)
-			common.Logger.AddLog("Client", reply)
+			common.Logger.AddLog("client", svc.key+"注册失败："+reply)
 			client.Stop()
 			return
 		}
@@ -138,14 +167,17 @@ func (svc *Client) run() (err error) {
 	go svc.ping(client)
 	// 开启证书目录变动监听
 	certWatcherDone := certWatcher(client)
-	svc.stopFunc = func() {
-		if certWatcherDone != nil {
-			certWatcherDone()
-		}
-		client.Stop()
-	}
+	var once sync.Once
+	svc.life.SetStop(gen, func() {
+		once.Do(func() {
+			if certWatcherDone != nil {
+				certWatcherDone()
+			}
+			client.Stop()
+		})
+	})
 	<-stopChan
-	return err
+	return nil
 }
 
 func (svc *Client) ping(client *arpc.Client) {

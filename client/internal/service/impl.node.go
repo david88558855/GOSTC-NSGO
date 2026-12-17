@@ -19,7 +19,7 @@ type Node struct {
 	generate     common.GenerateUrl
 	svcMap       *sync.Map
 	svcUpdateMap *sync.Map
-	stopFunc     func()
+	life         Lifecycle
 }
 
 func NewNode(url common.GenerateUrl, key, proxyBaseUrl string) *Node {
@@ -32,29 +32,46 @@ func NewNode(url common.GenerateUrl, key, proxyBaseUrl string) *Node {
 	}
 }
 
-func (svc *Node) Start() (err error) {
-	if State.Get(svc.key) {
+// stateKey 是这条服务在运行状态表里的键，带类型前缀，避免与其它类型互相覆盖。
+func (svc *Node) stateKey() string { return ClientStateKey(svc.key) }
+
+func (svc *Node) Start() error {
+	if !State.Begin(svc.stateKey()) {
 		return errors.New("客户端已在运行中")
 	}
+	gen := svc.life.Begin()
+
+	first := make(chan error, 1)
 	go func() {
-		State.Set(svc.key, true)
-		err = svc.run()
-		for State.Get(svc.key) {
-			if err = svc.run(); err != nil {
+		err := svc.run(gen)
+		select {
+		case first <- err:
+		default:
+		}
+		for svc.life.Current(gen) && State.Get(svc.stateKey()) {
+			if err := svc.run(gen); err != nil {
 				common.Logger.AddLog("client", svc.key+"节点连接异常断开，等待5秒重试，err:"+err.Error())
 				time.Sleep(time.Second * 5)
 			}
 		}
 	}()
-	time.Sleep(time.Second * 2)
-	return err
+
+	select {
+	case err := <-first:
+		if err != nil {
+			svc.life.Stop()
+			State.Set(svc.stateKey(), false)
+			return err
+		}
+		return nil
+	case <-time.After(startGrace):
+		return nil
+	}
 }
 
 func (svc *Node) Stop() {
-	State.Set(svc.key, false)
-	if svc.stopFunc != nil {
-		svc.stopFunc()
-	}
+	State.Set(svc.stateKey(), false)
+	svc.life.Stop()
 	svc.svcMap.Range(func(key, value any) bool {
 		service.Del(key.(string))
 		return true
@@ -62,10 +79,10 @@ func (svc *Node) Stop() {
 }
 
 func (svc *Node) IsRunning() bool {
-	return State.Get(svc.key)
+	return State.Get(svc.stateKey())
 }
 
-func (svc *Node) run() (err error) {
+func (svc *Node) run(gen int) (err error) {
 	if svc.key == "" {
 		return errors.New("please entry key")
 	}
@@ -80,9 +97,13 @@ func (svc *Node) run() (err error) {
 	defer client.Stop()
 	//client.Keepalive(time.Second * 15)
 	client.Handler.SetReadTimeout(time.Second * 50)
-	var stopChan = make(chan struct{})
+	// 带缓冲且不阻塞：断开事件可能早于读它的人，也可能来两次。
+	stopChan := make(chan struct{}, 1)
 	client.Handler.HandleDisconnected(func(client *arpc.Client) {
-		stopChan <- struct{}{}
+		select {
+		case stopChan <- struct{}{}:
+		default:
+		}
 	})
 
 	// 连接成功，发送注册请求
@@ -100,8 +121,7 @@ func (svc *Node) run() (err error) {
 			return
 		}
 		if reply != "success" {
-			err = errors.New(reply)
-			common.Logger.AddLog("Node", reply)
+			common.Logger.AddLog("Node", svc.key+"注册失败："+reply)
 			client.Stop()
 		}
 	})
@@ -139,8 +159,12 @@ func (svc *Node) run() (err error) {
 		svc.Stop()
 	})
 	go svc.ping(client)
+	var once sync.Once
+	svc.life.SetStop(gen, func() {
+		once.Do(func() { client.Stop() })
+	})
 	<-stopChan
-	return err
+	return nil
 }
 
 func (svc *Node) ping(client *arpc.Client) {

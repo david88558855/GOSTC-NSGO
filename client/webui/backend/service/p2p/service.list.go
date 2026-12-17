@@ -36,7 +36,7 @@ func (*service) List() (result []Item) {
 			Address:   p2p.Address,
 			Tls:       p2p.Tls,
 			AutoStart: p2p.AutoStart,
-			Status:    utils.TrinaryOperation(service2.State.Get(key), 1, 2),
+			Status:    utils.TrinaryOperation(service2.State.Get(service2.P2PStateKey(key)), 1, 2),
 		})
 	}
 	return result

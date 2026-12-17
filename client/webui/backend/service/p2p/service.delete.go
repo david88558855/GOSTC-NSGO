@@ -13,7 +13,7 @@ func (*service) Delete(req DeleteReq) error {
 	if err := global.P2PFS.Delete(req.Key); err != nil {
 		return err
 	}
-	p2p, ok := global.P2PMap.Load(req.Key)
+	p2p, ok := global.P2PMap.LoadAndDelete(req.Key)
 	if ok {
 		p2p.(service2.Service).Stop()
 	}

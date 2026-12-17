@@ -13,7 +13,7 @@ func (*service) Delete(req DeleteReq) error {
 	if err := global.TunnelFS.Delete(req.Key); err != nil {
 		return err
 	}
-	tunnel, ok := global.TunnelMap.Load(req.Key)
+	tunnel, ok := global.TunnelMap.LoadAndDelete(req.Key)
 	if ok {
 		tunnel.(service2.Service).Stop()
 	}

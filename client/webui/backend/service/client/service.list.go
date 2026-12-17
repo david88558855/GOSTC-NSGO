@@ -32,7 +32,7 @@ func (*service) List() (result []Item) {
 			Address:   client.Address,
 			Tls:       client.Tls,
 			AutoStart: client.AutoStart,
-			Status:    utils.TrinaryOperation(service2.State.Get(key), 1, 2),
+			Status:    utils.TrinaryOperation(service2.State.Get(service2.ClientStateKey(key)), 1, 2),
 		})
 	}
 	return result

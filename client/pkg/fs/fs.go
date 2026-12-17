@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -52,7 +53,15 @@ func NewFileStorage(filename string) (*FileStorage, error) {
 
 	if err := storage.loadFromFile(); err != nil {
 		if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("failed to load data from file: %v", err)
+			// 文件在但读不出来（被截断、写坏、不是 JSON）：不能因此让整个应用起不来。
+			// 把坏文件挪到一边留作排查，然后从空存储开始，用户可以重新添加服务。
+			broken := storage.filename + ".corrupt"
+			if rerr := os.Rename(storage.filename, broken); rerr == nil {
+				fmt.Printf("storage %s is unreadable (%v); moved it to %s and started empty\n",
+					storage.filename, err, broken)
+			} else {
+				fmt.Printf("storage %s is unreadable (%v); started empty\n", storage.filename, err)
+			}
 		}
 	}
 
@@ -61,14 +70,13 @@ func NewFileStorage(filename string) (*FileStorage, error) {
 
 // 从文件加载数据
 func (m *FileStorage) loadFromFile() error {
-	//file, err := os.Open(m.filename)
-	//if err != nil {
-	//	return err
-	//}
-	//defer file.Close()
 	file, err := os.ReadFile(m.filename)
 	if err != nil {
 		return err
+	}
+	// 空文件按空存储处理：崩溃时可能留下 0 字节的文件。
+	if len(bytes.TrimSpace(file)) == 0 {
+		return nil
 	}
 
 	// 临时结构体用于加载
@@ -99,17 +107,22 @@ func (m *FileStorage) SetAutoPersistInterval(interval time.Duration) {
 	if m.autoPersistTicker != nil {
 		m.autoPersistTicker.Stop()
 		close(m.stopChan)
+		m.autoPersistTicker = nil
 		m.stopChan = make(chan struct{})
 	}
 
 	m.persistInterval = interval
 
 	if interval > 0 {
-		m.autoPersistTicker = time.NewTicker(interval)
+		// 协程只看自己这一份 ticker 与 stop：Close 之后字段会被清空，
+		// 再去读 m.autoPersistTicker 就是空指针。
+		ticker := time.NewTicker(interval)
+		stop := m.stopChan
+		m.autoPersistTicker = ticker
 		go func() {
 			for {
 				select {
-				case <-m.autoPersistTicker.C:
+				case <-ticker.C:
 					m.mu.Lock()
 					if m.dirty {
 						if err := m.persist(); err != nil {
@@ -119,7 +132,7 @@ func (m *FileStorage) SetAutoPersistInterval(interval time.Duration) {
 						}
 					}
 					m.mu.Unlock()
-				case <-m.stopChan:
+				case <-stop:
 					return
 				}
 			}
@@ -241,21 +254,39 @@ func (m *FileStorage) PersistNow() error {
 	return nil
 }
 
-// persist 内部持久化方法
+// persist 内部持久化方法：先写临时文件再原子改名，
+// 中途被杀掉也不会留下半截 JSON 把配置写坏。
 func (m *FileStorage) persist() error {
-	//file, err := os.Create(m.filename)
-	//if err != nil {
-	//	return err
-	//}
-	//defer file.Close()
-	marshal, _ := json.Marshal(m.data)
-	return os.WriteFile(m.filename, marshal, 0644)
-	//encoder := json.NewEncoder(file)
-	//encoder.SetIndent("", "  ")
-	//return encoder.Encode(m.data)
+	marshal, err := json.Marshal(m.data)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(m.filename)
+	tmp, err := os.CreateTemp(dir, filepath.Base(m.filename)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		tmp.Close()
+		os.Remove(tmpName)
+	}()
+	if _, err := tmp.Write(marshal); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, m.filename)
 }
 
-// Close 关闭存储
+// Close 关闭存储。可以重复调用。
 func (m *FileStorage) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -263,11 +294,14 @@ func (m *FileStorage) Close() {
 	if m.autoPersistTicker != nil {
 		m.autoPersistTicker.Stop()
 		close(m.stopChan)
+		m.autoPersistTicker = nil
+		m.stopChan = make(chan struct{})
 	}
 
 	if m.dirty {
 		if err := m.persist(); err != nil {
 			fmt.Printf("Failed to persist on close: %v\n", err)
 		}
+		m.dirty = false
 	}
 }

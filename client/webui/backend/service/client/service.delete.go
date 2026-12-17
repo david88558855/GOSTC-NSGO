@@ -13,7 +13,7 @@ func (*service) Delete(req DeleteReq) error {
 	if err := global.ClientFS.Delete(req.Key); err != nil {
 		return err
 	}
-	client, ok := global.ClientMap.Load(req.Key)
+	client, ok := global.ClientMap.LoadAndDelete(req.Key)
 	if ok {
 		client.(service2.Service).Stop()
 	}

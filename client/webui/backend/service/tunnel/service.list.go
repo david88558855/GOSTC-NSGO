@@ -36,7 +36,7 @@ func (*service) List() (result []Item) {
 			Address:   tunnel.Address,
 			Tls:       tunnel.Tls,
 			AutoStart: tunnel.AutoStart,
-			Status:    utils.TrinaryOperation(service2.State.Get(key), 1, 2),
+			Status:    utils.TrinaryOperation(service2.State.Get(service2.TunnelStateKey(key)), 1, 2),
 		})
 	}
 	return result

@@ -29,11 +29,11 @@ func (*service) Update(req UpdateReq) error {
 	if err != nil {
 		return errors.New("端口格式错误")
 	}
+	if service2.State.Get(service2.TunnelStateKey(req.Key)) {
+		return errors.New("私有隧道正在运行中，请停止运行后修改")
+	}
 	if err := utils.IsUse(req.Bind, port); err != nil {
 		return err
-	}
-	if service2.State.Get(req.Key) {
-		return errors.New("私有隧道正在运行中，请停止运行后修改")
 	}
 	if err := global.TunnelFS.Update(req.Key, model.Tunnel{
 		Key:       req.Key,

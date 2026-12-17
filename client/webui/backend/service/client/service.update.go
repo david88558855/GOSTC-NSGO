@@ -17,7 +17,7 @@ type UpdateReq struct {
 }
 
 func (*service) Update(req UpdateReq) error {
-	if rpcService.State.Get(req.Key) {
+	if rpcService.State.Get(rpcService.ClientStateKey(req.Key)) {
 		return errors.New("客户端正在运行中，请停止运行后修改")
 	}
 	if err := global.ClientFS.Update(req.Key, model.Client{

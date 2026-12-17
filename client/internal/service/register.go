@@ -45,6 +45,8 @@ func init() {
 	}
 	w := io.MultiWriter(writers...)
 	arpcLog.Output = w
+	// 登记写入器，供 common.SetLogLevel 在运行期只换级别、不丢输出
+	common.SetLogWriter(w)
 
 	system.EnableCompatibilityMode()
 	// ARPC序列化

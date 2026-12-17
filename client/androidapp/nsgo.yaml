@@ -1,0 +1,27 @@
+name: GOSTC
+id: one.sian.gostc
+version: 2.0.12
+copyright: "© 2026 GOSTC"
+
+icon:
+  png: assets/Icon.png
+
+dev:
+  target: native
+  hot_reload: true
+
+build:
+  output: dist
+  open: false
+  # 只构建安卓 ARM64，不做其他平台
+  targets: [android_arm64]
+
+android:
+  # 后台保活：声明 dataSync 前台服务，配合 mobile.StartDataSync 使用
+  data_sync: true
+  # WAKE_LOCK 让息屏后 CPU 不休眠，配合 DataSyncOptions.WakeLock
+  permissions:
+    - WAKE_LOCK
+    - POST_NOTIFICATIONS
+  # 客户端要连用户自建的管理端，地址可能是 http://，必须放开明文流量
+  uses_cleartext_traffic: true

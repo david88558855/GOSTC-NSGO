@@ -317,28 +317,23 @@ func toggleService(cx *core.Scope, st *State, s Service, on bool) {
 
 // confirmDelete 删除前先问一句：删除会连配置一起清掉。
 func confirmDelete(cx *core.Scope, st *State, s Service) {
-	cx.ShowAlert(core.AlertConfig{
-		Title:   "删除服务",
-		Message: "将删除「" + s.Title() + "」并停止它，配置无法恢复。",
-		Actions: []core.AlertAction{
-			{Label: "取消", Role: core.AlertCancel},
-			{Label: "删除", Role: core.AlertDestructive},
+	st.askConfirm(&confirmRequest{
+		Title:        "删除服务",
+		Message:      "将删除「" + s.Title() + "」并停止它，配置无法恢复。",
+		ConfirmLabel: "删除",
+		OnConfirm: func() {
+			st.post(cx,
+				func() error { return Delete(s.Kind, s.Key) },
+				func(err error) {
+					st.reload(cx)
+					if err != nil {
+						st.notifyError(cx, err.Error())
+						return
+					}
+					st.notify(cx, "已删除 "+s.Title())
+				},
+			)
 		},
-	}, func(index int) {
-		if index != 1 {
-			return
-		}
-		st.post(cx,
-			func() error { return Delete(s.Kind, s.Key) },
-			func(err error) {
-				st.reload(cx)
-				if err != nil {
-					st.notifyError(cx, err.Error())
-					return
-				}
-				st.notify(cx, "已删除 "+s.Title())
-			},
-		)
 	})
 }
 

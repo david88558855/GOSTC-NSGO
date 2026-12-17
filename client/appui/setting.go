@@ -202,24 +202,19 @@ func dangerSection(cx *core.Scope, st *State) core.Node {
 				Color:    cx.Palette().TextMuted,
 			},
 			OnPress: func() {
-				cx.ShowAlert(core.AlertConfig{
-					Title:   "停止全部服务",
-					Message: "将停止本 App 启动的全部服务，配置不会被删除。",
-					Actions: []core.AlertAction{
-						{Label: "取消", Role: core.AlertCancel},
-						{Label: "停止", Role: core.AlertDestructive},
+				st.askConfirm(&confirmRequest{
+					Title:        "停止全部服务",
+					Message:      "将停止本 App 启动的全部服务，配置不会被删除。",
+					ConfirmLabel: "停止",
+					OnConfirm: func() {
+						st.post(cx,
+							func() error { StopAll(); return nil },
+							func(error) {
+								st.reload(cx)
+								st.notify(cx, "已停止全部服务")
+							},
+						)
 					},
-				}, func(index int) {
-					if index != 1 {
-						return
-					}
-					st.post(cx,
-						func() error { StopAll(); return nil },
-						func(error) {
-							st.reload(cx)
-							st.notify(cx, "已停止全部服务")
-						},
-					)
 				})
 			},
 		},

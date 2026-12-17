@@ -61,6 +61,9 @@ type State struct {
 	booting *core.Signal[bool]
 	// frames 是页面已经提交的帧数，用来看引擎是不是真的画出了东西。
 	frames *core.Signal[int]
+	// confirm 是当前确认框的内容，nil 表示没有。用声明式 Dialog 显示，
+	// 不走系统原生框，避免 Android 主题给取消按钮画黑边。
+	confirm *core.Signal[*confirmRequest]
 	// hooks 是平台差异。
 	hooks Hooks
 }
@@ -159,6 +162,8 @@ func root(cx *core.Scope, hooks Hooks) core.Node {
 		booting: core.NewSignal(cx, true),
 		// frames 是页面已经提交的帧数，用来看引擎是不是真的画出了东西。
 		frames: core.NewSignal(cx, 0),
+		// confirm 用声明式 Dialog 显示确认框，nil 表示没有。
+		confirm: core.NewSignal[*confirmRequest](cx, nil),
 	}
 
 	nav := base.NewNav(cx, Route{Page: pageHome})
@@ -215,6 +220,8 @@ func root(cx *core.Scope, hooks Hooks) core.Node {
 			),
 			// 提示条盖在内容之上。
 			ui.Toasts{Toaster: st.toaster},
+			// 确认框盖在最上层。声明式自绘，避免系统框的取消按钮黑边。
+			confirmDialog(cx, st),
 		},
 	}
 }

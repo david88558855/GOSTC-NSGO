@@ -5,144 +5,106 @@ on:
     tags:
       - 'v*'
       - '!v*beta*'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  admin:
+  # 只构建安卓 ARM64 客户端 APK（client/androidapp，NSGo）
+  android:
+    name: Android APK (arm64)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v4
+      - uses: actions/setup-go@v7
         with:
-          go-version: '1.27.5'
+          go-version-file: client/go.mod
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v3
+      # 安装 go.mod 里 pin 的 NSGo（v0.6.0）。安卓打包是纯 Go 的，不需要 Android SDK。
+      - name: Set up NSGo
+        uses: nsgo-dev/setup-nsgo@v1
         with:
-          node-version: '18'
+          version: go.mod
+          working-directory: ./client
 
-      - name: Install dependencies
-        working-directory: ./web
-        run: npm install
-
-      - name: Build frontend
-        working-directory: ./web
-        run: npm run build
-
-      - name: Compress dist directory
-        working-directory: ./web
-        run: zip -r dist.zip dist
-
-      - name: Move dist.zip to backend directory
-        run: mv web/dist.zip server/web/
-
-      - name: Build backend
-        uses: goreleaser/goreleaser-action@v4
-        with:
-          distribution: goreleaser
-          version: latest
-          args: release --snapshot --clean --timeout 300m --parallelism=2
-          workdir: ./server
-
-      - name: Upload server release
-        uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631
-        with:
-          files: |
-            ./server/dist/*.tar.gz
-            ./server/dist/*.zip
-
-      - name: Remove server file
-        run: rm -rf ./server/dist
-
-  gostc:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-
-      - uses: actions/setup-go@v4
-        with:
-          go-version: '1.27.5'
-
-      - name: Build client
-        uses: goreleaser/goreleaser-action@v4
-        with:
-          distribution: goreleaser
-          version: latest
-          args: release --snapshot --clean --timeout 300m --parallelism=2
-          workdir: ./client
-
-      - name: Upload client release
-        uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631
-        with:
-          files: |
-            ./client/dist/*.tar.gz
-            ./client/dist/*.zip
-
-      - name: Remove client file
-        run: rm -rf ./client/dist
-
-  proxy:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-
-      - uses: actions/setup-go@v4
-        with:
-          go-version: '1.27.5'
-
-      - name: Build proxy
-        uses: goreleaser/goreleaser-action@v4
-        with:
-          distribution: goreleaser
-          version: latest
-          args: release --snapshot --clean --timeout 300m --parallelism=2
-          workdir: ./proxy
-
-      - name: Upload release
-        uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631
-        with:
-          files: |
-            ./proxy/dist/*.tar.gz
-            ./proxy/dist/*.zip
-
-      - name: Cleanup go build cache
-        run: |
-          go clean -modcache
-          go clean -cache
-
-      - name: Remove proxy file
-        run: rm -rf ./proxy/dist
-
-  gui:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-
-      - uses: actions/setup-go@v4
-        with:
-          go-version: '1.27.5'
-
-      - name: Build GUI (windows/amd64)
-        working-directory: ./client/gui
+      - name: Build Android APK
+        working-directory: ./client/androidapp
         env:
-          CGO_ENABLED: 0
-          GOOS: windows
-          GOARCH: amd64
-        run: go build -ldflags="-H windowsgui -w -s" -o gostc-gui.exe .
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NSGO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NSGO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            # 配置了发布密钥：每次构建签名一致，用户可以覆盖安装升级
+            printf '%s' "$KEYSTORE_B64" | base64 -d > release.keystore
+            args=(-keystore release.keystore)
+            if [ -n "${KEY_ALIAS:-}" ]; then
+              args+=(-key-alias "$KEY_ALIAS")
+            fi
+            nsgo build -target android_arm64 "${args[@]}"
+            rm -f release.keystore
+          else
+            echo "::warning::未配置 ANDROID_KEYSTORE_BASE64，本次用调试密钥签名：每次构建签名不同，已安装的旧版本无法覆盖升级"
+            nsgo build -target android_arm64
+          fi
 
-      - name: Package GUI
-        working-directory: ./client/gui
-        run: zip -j gostc-gui_windows_amd64_v1.zip gostc-gui.exe ../LICENSE
+      - name: List artifacts
+        working-directory: ./client/androidapp
+        run: ls -la dist/releases
 
-      - name: Upload GUI release
+      - name: Upload Android release
         uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631
         with:
           files: |
-            ./client/gui/gostc-gui_windows_amd64_v1.zip
+            ./client/androidapp/dist/releases/*.apk
+            ./client/androidapp/dist/releases/*.sha256
+
+  # 只构建 Windows x64 GUI 客户端（client/winapp，NSGo，托盘模式）
+  windows:
+    name: Windows GUI (x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: client/go.mod
+
+      - name: Set up NSGo
+        uses: nsgo-dev/setup-nsgo@v1
+        with:
+          version: go.mod
+          working-directory: ./client
+          # WinSparkle 等打包归档提前下好并缓存
+          fetch: windows_x64
+
+      - name: Build Windows GUI
+        working-directory: ./client/winapp
+        run: nsgo build -target windows_x64
+
+      - name: Collect Windows artifacts
+        working-directory: ./client/winapp
+        run: |
+          set -euo pipefail
+          version="$(grep -m1 '^version:' nsgo.yaml | awk '{print $2}' | tr -d '"'"'"' \r')"
+          # 免安装版：直接用构建出来的可执行文件（目录名由 name-version-target 组成）
+          built="$(ls -d dist/*-windows_x64 2>/dev/null | head -n1)/GOSTC.exe"
+          test -f "$built" || { echo "::error::找不到构建产物 $built"; exit 1; }
+          cp "$built" "dist/releases/gostc-${version}-windows-x64-portable.exe"
+          ( cd dist/releases && sha256sum "gostc-${version}-windows-x64-portable.exe" \
+             > "gostc-${version}-windows-x64-portable.exe.sha256" )
+          ls -la dist/releases
+
+      - name: Upload Windows release
+        uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631
+        with:
+          files: |
+            ./client/winapp/dist/releases/*.exe
+            ./client/winapp/dist/releases/*.sha256
+            ./client/winapp/dist/releases/install.ps1

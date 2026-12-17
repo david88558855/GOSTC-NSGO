@@ -14,3 +14,9 @@
 /client/webui/frontend/node_modules
 /client/webui/frontend/dist
 /client/webui/frontend/dist.zip
+
+# NSGo 客户端的构建产物与本地密钥：产物由 CI 生成，密钥绝不能进仓库
+/client/androidapp/dist/
+/client/androidapp/.nsgo/
+/client/winapp/dist/
+/client/winapp/.nsgo/

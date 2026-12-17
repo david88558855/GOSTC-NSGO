@@ -117,12 +117,15 @@ func (svc *Tunnel) run(gen int) error {
 		config.STCP.BindAddr = svc.bindAddr
 		config.STCP.BindPort = svc.bindPort
 		config.STCP.Plugin = v1.TypedVisitorPluginOptions{}
+		// frpc.NewService 不会替 visitor 调 Complete()，校验前必须手动补全默认值。
+		config.STCP.Complete()
 		visitorCfgs = append(visitorCfgs, &config.STCP)
 	}
 	if config.SUDP.Name != "" {
 		config.SUDP.BindAddr = svc.bindAddr
 		config.SUDP.BindPort = svc.bindPort
 		config.SUDP.Plugin = v1.TypedVisitorPluginOptions{}
+		config.SUDP.Complete()
 		visitorCfgs = append(visitorCfgs, &config.SUDP)
 	}
 	if len(visitorCfgs) == 0 {

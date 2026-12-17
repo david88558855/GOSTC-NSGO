@@ -87,12 +87,17 @@ func (svc *P2P) run(gen int) error {
 	var visitorCfgs []v1.VisitorConfigurer
 	if config.STCP.Name != "" {
 		config.STCP.Plugin = v1.TypedVisitorPluginOptions{}
+		// frpc.NewService 这条编程式入口不会替 visitor 调 Complete()，
+		// 必须在校验前手动补默认值：XTCP 的 protocol 为空会被校验成
+		// "protocol should be kcp or quic"，Complete() 会补成 quic。
+		config.STCP.Complete()
 		visitorCfgs = append(visitorCfgs, &config.STCP)
 	}
 	if config.XTCP.Name != "" {
 		config.XTCP.BindAddr = svc.bindAddr
 		config.XTCP.BindPort = svc.bindPort
 		config.XTCP.Plugin = v1.TypedVisitorPluginOptions{}
+		config.XTCP.Complete()
 		visitorCfgs = append(visitorCfgs, &config.XTCP)
 	}
 	if len(visitorCfgs) == 0 {

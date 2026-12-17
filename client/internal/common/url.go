@@ -87,6 +87,11 @@ var tr = &http.Transport{
 	TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 }
 
+// urlTimeout 是解析重定向时的总超时。管理端挂了或故意不回包时，
+// 不能让 WsUrl/HttpUrl 卡在 TCP 连接上（默认可达分钟级），
+// 那样后台 run 会一直建不起连接，界面却显示「运行中」。
+const urlTimeout = 8 * time.Second
+
 func parseUrl(reqUrl string) string {
 	// 最多跟随10次重定向
 	maxRedirects := 10
@@ -96,6 +101,7 @@ func parseUrl(reqUrl string) string {
 			return http.ErrUseLastResponse
 		},
 		Transport: tr,
+		Timeout:   urlTimeout,
 	}
 
 	for i := 0; i < maxRedirects; i++ {

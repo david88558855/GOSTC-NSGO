@@ -101,15 +101,21 @@ func certWatcher(client *arpc.Client) (done func()) {
 		return
 	}
 
-	var err error
+	// Start 正常会一直阻塞到 Close；只有参数错或已在运行时才会立刻返回错误。
+	// 用 channel 接这个早期错误，避免跨 goroutine 共享 err（data race）。
+	startErr := make(chan error, 1)
 	go func() {
-		if err = w.Start(time.Second); err != nil {
+		if err := w.Start(time.Second); err != nil {
 			log.Warn("watcher certificate directory failed", err)
+			startErr <- err
 		}
 	}()
-	time.Sleep(time.Second)
-	if err != nil {
+	select {
+	case <-startErr:
+		// 启动阶段就失败了。
 		return nil
+	case <-time.After(time.Second):
+		// 跑过一秒没报错，视为启动成功（Start 此后一直阻塞，不会再返回）。
 	}
 	log.Info("watcher certificate directory success")
 	done = func() {

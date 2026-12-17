@@ -40,24 +40,19 @@ func fixTimezone() {
 	time.Local = loc
 }
 
-// fixDNSResolver will first attempt to resolve google.com to check if the current DNS is available.
-// If it is not available, it will default to using 8.8.8.8 as the DNS server.
-// This is a workaround for the issue that golang can't get the default DNS servers on Android.
+// dnsProbeHost 是判断解析器能否用的探测域名。
+// 不用 google.com：国内网络下它本来就解析不了，会把可用的系统 DNS 误判成坏的，
+// 然后换成连不上的 8.8.8.8，结果是所有域名都解析失败、服务连不上。
+const dnsProbeHost = "example.com"
+
+// fixDNSResolver 只在系统解析器确实不可用、且换上的备用解析器确实能用时才替换。
+// 这是 golang 在 Android 上拿不到默认 DNS 服务器时的兜底；绝不能把一个能用的
+// 解析器换成更差的。两层修复（internal/common 与本函数）都按这个策略，互不误伤。
 func fixDNSResolver() {
-	// First, we attempt to resolve a domain. If resolution is successful, no modifications are necessary.
-	// In real-world scenarios, users may have already configured /etc/resolv.conf, or compiled directly
-	// in the Android environment instead of using cross-platform compilation, so this issue does not arise.
-	if net.DefaultResolver != nil {
-		timeoutCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_, err := net.DefaultResolver.LookupHost(timeoutCtx, "google.com")
-		if err == nil {
-			return
-		}
+	if net.DefaultResolver == nil {
+		return
 	}
-	// If the resolution fails, use 8.8.8.8 as the DNS server.
-	// Note: If there are other methods to obtain the default DNS servers, the default DNS servers should be used preferentially.
-	net.DefaultResolver = &net.Resolver{
+	fallback := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if addr == "127.0.0.1:53" || addr == "[::1]:53" {
@@ -67,4 +62,21 @@ func fixDNSResolver() {
 			return d.DialContext(ctx, network, addr)
 		},
 	}
+	probe := func(r *net.Resolver) error {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, err := r.LookupHost(ctx, dnsProbeHost)
+		return err
+	}
+
+	defaultErr := probe(net.DefaultResolver)
+	// 系统解析器能用就不动；只有它坏了才考虑备用。
+	if defaultErr == nil {
+		return
+	}
+	// 备用也一样连不上就保持原样，别把系统解析器换成另一个坏的。
+	if probe(fallback) != nil {
+		return
+	}
+	net.DefaultResolver = fallback
 }

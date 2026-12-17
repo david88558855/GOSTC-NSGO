@@ -275,18 +275,24 @@ func basicSection(cx *core.Scope, name, address, key *core.Signal[string], tls *
 					Children: []core.Node{
 						core.View{
 							Style:    core.Style{FlexGrow: 1},
-							Children: []core.Node{keyInput(cx, key)},
+							Children: []core.Node{keyInput(cx, key, editing)},
 						},
-						// 从剪贴板粘贴。
+						// 从剪贴板粘贴。编辑时隐藏：key 是服务的唯一标识，
+						// 改了它 Update 会按新 key 找不到旧记录而保存失败。
 						// 不用 ui.IconButton：它在 Row 里不绘制（拿不到确定高度），
 						// 和标题栏的图标按钮一样用 ui.Press 自己包一层。
-						iconButton(cx, lucide.ClipboardPaste(), "从剪贴板粘贴密钥", func() {
-							cx.ReadClipboard(func(text string) {
-								if t := strings.TrimSpace(text); t != "" {
-									key.Set(t)
-								}
-							})
-						}),
+						core.Show{
+							When: func() bool { return !editing },
+							Then: func(cx *core.Scope) core.Node {
+								return iconButton(cx, lucide.ClipboardPaste(), "从剪贴板粘贴密钥", func() {
+									cx.ReadClipboard(func(text string) {
+										if t := strings.TrimSpace(text); t != "" {
+											key.Set(t)
+										}
+									})
+								})
+							},
+						},
 					},
 				},
 				core.Text{
@@ -326,13 +332,16 @@ func basicSection(cx *core.Scope, name, address, key *core.Signal[string], tls *
 	)
 }
 
-// keyInput 是密钥输入框，编辑时不允许改 key（它是服务的唯一标识）。
-func keyInput(cx *core.Scope, key *core.Signal[string]) core.Node {
+// keyInput 是密钥输入框。编辑时只读：key 是服务的唯一标识，
+// 存储与运行状态都按它索引，改了会导致保存失败或服务错位。
+func keyInput(cx *core.Scope, key *core.Signal[string], readonly bool) core.Node {
 	return inputBox(cx, core.Input{
 		Value:          key.Get,
 		OnChange:       key.Set,
 		Placeholder:    "密钥",
 		Label:          "密钥",
+		Readonly:       readonly,
+		TestID:         "input-key",
 		AutoCapitalize: core.AutoCapitalizeNone,
 		NoAutoCorrect:  true,
 	})

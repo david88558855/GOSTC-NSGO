@@ -57,3 +57,23 @@ func (l *Lifecycle) Stop() {
 		f()
 	}
 }
+
+// StopGen 只在 gen 仍是当前代次时作废并停止它，返回是否真的停了这一代。
+//
+// 一次失败的 Start 可能在新一代已经启动之后才收到旧连接的错误；
+// 它只能停自己那一代，不能把后来启动的新一代也停掉。
+func (l *Lifecycle) StopGen(gen int) bool {
+	l.mu.Lock()
+	if l.gen != gen || l.stopped {
+		l.mu.Unlock()
+		return false
+	}
+	l.stopped = true
+	f := l.stopFunc
+	l.stopFunc = nil
+	l.mu.Unlock()
+	if f != nil {
+		f()
+	}
+	return true
+}

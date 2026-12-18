@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -109,6 +110,9 @@ func (f Form) Validate() error {
 	if strings.TrimSpace(f.Address) == "" {
 		return errors.New("管理端地址不能为空")
 	}
+	if err := validateAddress(f.Address); err != nil {
+		return err
+	}
 	if f.Kind.NeedsListen() {
 		if strings.TrimSpace(f.Port) == "" {
 			return errors.New("监听端口不能为空")
@@ -116,6 +120,28 @@ func (f Form) Validate() error {
 		if !utils.ValidatePort(f.Port) {
 			return errors.New("监听端口格式错误")
 		}
+	}
+	return nil
+}
+
+// validateAddress 检查管理端地址能不能解析，提前把畸形输入挡在表单，
+// 而不是等到建连接时让底层解析失败（更糟的是触发 panic）。
+// 允许带 http:// 或 https:// 前缀，前缀由 common 层识别成实际协议。
+func validateAddress(raw string) error {
+	addr := strings.TrimSpace(raw)
+	lower := strings.ToLower(addr)
+	switch {
+	case strings.HasPrefix(lower, "https://"):
+		addr = strings.TrimSpace(addr[len("https://"):])
+	case strings.HasPrefix(lower, "http://"):
+		addr = strings.TrimSpace(addr[len("http://"):])
+	}
+	if addr == "" || strings.ContainsAny(addr, " \t\r\n") {
+		return errors.New("管理端地址格式错误")
+	}
+	u, err := url.Parse("https://" + addr)
+	if err != nil || u == nil || u.Host == "" {
+		return errors.New("管理端地址格式错误")
 	}
 	return nil
 }

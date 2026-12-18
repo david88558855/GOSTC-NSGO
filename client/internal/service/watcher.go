@@ -25,6 +25,30 @@ func certWatcher(client *arpc.Client) (done func()) {
 		watcher.Chmod,
 		watcher.Move,
 	)
+	if err := w.AddRecursive(certpath); err != nil {
+		// 目录不可用（例如装在只读位置）：直接不启动 watcher，
+		// 不要先开事件循环再返回，否则那个协程永远等不到关闭信号。
+		log.Warn("watcher certificate directory failed", err)
+		return nil
+	}
+
+	// Start 正常会一直阻塞到 Close；只有参数错或已在运行时才会立刻返回错误。
+	// 用 channel 接这个早期错误，避免跨 goroutine 共享 err（data race）。
+	startErr := make(chan error, 1)
+	go func() {
+		if err := w.Start(time.Second); err != nil {
+			log.Warn("watcher certificate directory failed", err)
+			startErr <- err
+		}
+	}()
+	select {
+	case <-startErr:
+		// 启动阶段就失败了。
+		return nil
+	case <-time.After(time.Second):
+		// 跑过一秒没报错，视为启动成功（Start 此后一直阻塞，不会再返回）。
+	}
+
 	go func() {
 		for {
 			select {
@@ -96,27 +120,6 @@ func certWatcher(client *arpc.Client) (done func()) {
 			}
 		}
 	}()
-	if err := w.AddRecursive(certpath); err != nil {
-		log.Warn("watcher certificate directory failed", err)
-		return
-	}
-
-	// Start 正常会一直阻塞到 Close；只有参数错或已在运行时才会立刻返回错误。
-	// 用 channel 接这个早期错误，避免跨 goroutine 共享 err（data race）。
-	startErr := make(chan error, 1)
-	go func() {
-		if err := w.Start(time.Second); err != nil {
-			log.Warn("watcher certificate directory failed", err)
-			startErr <- err
-		}
-	}()
-	select {
-	case <-startErr:
-		// 启动阶段就失败了。
-		return nil
-	case <-time.After(time.Second):
-		// 跑过一秒没报错，视为启动成功（Start 此后一直阻塞，不会再返回）。
-	}
 	log.Info("watcher certificate directory success")
 	done = func() {
 		w.Close()

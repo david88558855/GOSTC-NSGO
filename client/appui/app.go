@@ -193,15 +193,16 @@ func root(cx *core.Scope, hooks Hooks) core.Node {
 					err = fmt.Errorf("后端初始化崩溃：%v", r)
 				}
 			}()
-			err = InitBackend(basePath, settings.AutoStart)
+			err = InitBackend(basePath, LoadSettingsFrom(basePath).AutoStart)
 		}()
 		cx.Post(func() {
 			if err != nil {
 				Log("init backend fail: " + err.Error())
 				st.notifyError(cx, "后端初始化失败："+err.Error())
 			}
-			// 启动时按保存的级别恢复日志过滤。
-			SetLogLevelQuiet(settings.LogLevel)
+			// 启动时按当前保存的级别恢复日志过滤：用户可能在初始化期间改过，
+			// 不能用启动时的旧快照覆盖掉。
+			SetLogLevelQuiet(st.settings.Get().LogLevel)
 			st.booting.Set(false)
 			st.reload(cx)
 		})

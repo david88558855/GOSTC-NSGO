@@ -10,6 +10,7 @@ import (
 	service2 "gostc-sub/internal/service"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"sync"
 	"time"
@@ -67,16 +68,23 @@ func (svc *Tunnel) Start() error {
 
 	first := make(chan error, 1)
 	go func() {
-		err := svc.run(gen)
+		err := service2.SafeRun(func() error { return svc.run(gen) })
 		select {
 		case first <- err:
 		default:
 		}
 		// 连上之后又断开：只要这一代还在，就每 5 秒重连一次。
 		for svc.life.Current(gen) && service2.State.Get(svc.stateKey()) {
-			if err := svc.run(gen); err != nil {
+			err := service2.SafeRun(func() error { return svc.run(gen) })
+			if !svc.life.Current(gen) || !service2.State.Get(svc.stateKey()) {
+				break
+			}
+			if err != nil {
 				common.Logger.AddLog("client", svc.key+"私有隧道异常停止，等待5秒重试，err:"+err.Error())
 				time.Sleep(time.Second * 5)
+			} else {
+				// 正常断开时留一点间隔，避免极端情况下空转重连。
+				time.Sleep(time.Second)
 			}
 		}
 	}()
@@ -84,9 +92,10 @@ func (svc *Tunnel) Start() error {
 	select {
 	case err := <-first:
 		if err != nil {
-			// 首次连接就失败：停掉这一代，把错误交给界面，界面上的开关保持关闭。
-			svc.life.Stop()
-			service2.State.Set(svc.stateKey(), false)
+			// 首次连接就失败：只停自己这一代，避免旧代次的错误误停新一代。
+			if svc.life.StopGen(gen) {
+				service2.State.Set(svc.stateKey(), false)
+			}
 			return err
 		}
 		return nil
@@ -108,26 +117,11 @@ func (svc *Tunnel) run(gen int) error {
 	if svc.key == "" {
 		return errors.New("please entry key")
 	}
-	config, err := svc.loadConfig(svc.generate.HttpUrl() + "/api/v1/public/frp/visitorTunnel?key=" + svc.key)
+	config, err := svc.loadConfig(svc.generate.HttpUrl() + "/api/v1/public/frp/visitorTunnel?key=" + url.QueryEscape(svc.key))
 	if err != nil {
 		return err
 	}
-	var visitorCfgs []v1.VisitorConfigurer
-	if config.STCP.Name != "" {
-		config.STCP.BindAddr = svc.bindAddr
-		config.STCP.BindPort = svc.bindPort
-		config.STCP.Plugin = v1.TypedVisitorPluginOptions{}
-		// frpc.NewService 不会替 visitor 调 Complete()，校验前必须手动补全默认值。
-		config.STCP.Complete()
-		visitorCfgs = append(visitorCfgs, &config.STCP)
-	}
-	if config.SUDP.Name != "" {
-		config.SUDP.BindAddr = svc.bindAddr
-		config.SUDP.BindPort = svc.bindPort
-		config.SUDP.Plugin = v1.TypedVisitorPluginOptions{}
-		config.SUDP.Complete()
-		visitorCfgs = append(visitorCfgs, &config.SUDP)
-	}
+	visitorCfgs := svc.buildVisitorConfigs(config)
 	if len(visitorCfgs) == 0 {
 		// 管理端没有为这个密钥下发任何转发规则：连上去也没有意义，
 		// 直接报错，界面上能看出是密钥或服务端的问题。
@@ -149,6 +143,28 @@ func (svc *Tunnel) run(gen int) error {
 	})
 	core.Wait()
 	return nil
+}
+
+// buildVisitorConfigs 把管理端下发的配置转成 frp 的 visitor 列表。
+// frpc.NewService 这条编程式入口不会替 visitor 调 Complete()，
+// 必须在构造时手动补齐监听地址并在校验前补默认值。
+func (svc *Tunnel) buildVisitorConfigs(config TunnelConfig) []v1.VisitorConfigurer {
+	var visitorCfgs []v1.VisitorConfigurer
+	if config.STCP.Name != "" {
+		config.STCP.BindAddr = svc.bindAddr
+		config.STCP.BindPort = svc.bindPort
+		config.STCP.Plugin = v1.TypedVisitorPluginOptions{}
+		config.STCP.Complete()
+		visitorCfgs = append(visitorCfgs, &config.STCP)
+	}
+	if config.SUDP.Name != "" {
+		config.SUDP.BindAddr = svc.bindAddr
+		config.SUDP.BindPort = svc.bindPort
+		config.SUDP.Plugin = v1.TypedVisitorPluginOptions{}
+		config.SUDP.Complete()
+		visitorCfgs = append(visitorCfgs, &config.SUDP)
+	}
+	return visitorCfgs
 }
 
 func (svc *Tunnel) loadConfig(url string) (result TunnelConfig, err error) {

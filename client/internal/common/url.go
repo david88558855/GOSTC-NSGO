@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -53,32 +54,45 @@ func NewGenerateUrl(tls bool, address string) GenerateUrl {
 	return g
 }
 
+// splitScheme 去掉地址里自带的协议前缀，并返回最终是否走 TLS。
+// 界面上提示「带 https:// 会自动识别协议」，这里就是兑现它的地方：
+// 用户把 https://example.com 粘进来时，不能再拼成 https://https://example.com。
+func splitScheme(address string, tls bool) (host string, useTLS bool) {
+	address = strings.TrimSpace(address)
+	lower := strings.ToLower(address)
+	switch {
+	case strings.HasPrefix(lower, "https://"):
+		return strings.TrimSpace(address[len("https://"):]), true
+	case strings.HasPrefix(lower, "http://"):
+		return strings.TrimSpace(address[len("http://"):]), false
+	}
+	return address, tls
+}
+
 func (g *generate) refresh() {
-	var scheme string
-	if g.tls {
-		scheme = "https"
+	host, useTLS := splitScheme(g.address, g.tls)
+	host = strings.TrimRight(host, "/")
+	httpScheme, wsScheme := "http", "ws"
+	if useTLS {
+		httpScheme, wsScheme = "https", "wss"
+	}
+
+	result := parseUrl(httpScheme + "://" + host)
+	parse, err := url.Parse(result)
+	if err != nil || parse == nil || parse.Host == "" {
+		// 地址不合法时 url.Parse 会返回 nil，绝不能直接解引用。
+		// 保留一个必然连不上的值，让后续拨号把错误交给界面，而不是在这里崩掉。
+		g.apiUrl = httpScheme + "://" + host
+		g.wsUrl = wsScheme + "://" + host
+		g.expAt = time.Now().Add(time.Second * 30).UnixNano()
+		return
+	}
+	if parse.Scheme == "http" {
+		g.apiUrl = "http://" + parse.Host
+		g.wsUrl = "ws://" + parse.Host
 	} else {
-		scheme = "http"
-	}
-	result := parseUrl(scheme + "://" + g.address)
-	parse, _ := url.Parse(result)
-	{
-		var scheme string
-		if parse.Scheme == "http" {
-			scheme = "http"
-		} else {
-			scheme = "https"
-		}
-		g.apiUrl = scheme + "://" + parse.Host
-	}
-	{
-		var scheme string
-		if parse.Scheme == "http" {
-			scheme = "ws"
-		} else {
-			scheme = "wss"
-		}
-		g.wsUrl = scheme + "://" + parse.Host
+		g.apiUrl = "https://" + parse.Host
+		g.wsUrl = "wss://" + parse.Host
 	}
 	g.expAt = time.Now().Add(time.Second * 30).UnixNano()
 }

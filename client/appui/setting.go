@@ -30,7 +30,7 @@ func settingPage(cx *core.Scope, nav *base.Nav[Route], st *State, back func(), d
 				Style:        core.Style{FlexGrow: 1},
 				ContentStyle: core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 24, Left: 16}, Gap: 16},
 				Children: []core.Node{
-					sdkSection(cx),
+					sdkSection(cx, st),
 					runModeSection(cx, st, update),
 					logLevelSection(cx, st, update),
 					dangerSection(cx, st),
@@ -53,7 +53,7 @@ func pageHeader(title string, back func(), depth func() int, trailing []core.Nod
 }
 
 // sdkSection 是「SDK」卡片：版本与状态。
-func sdkSection(cx *core.Scope) core.Node {
+func sdkSection(cx *core.Scope, st *State) core.Node {
 	return card(cx,
 		sectionTitle(cx, "SDK"),
 		core.View{
@@ -78,6 +78,10 @@ func sdkSection(cx *core.Scope) core.Node {
 				},
 				core.Text{
 					ContentFunc: func() string {
+						// 后端初始化在后台进行；还没完成时不能显示「初始化失败」。
+						if st.booting.Get() {
+							return "正在初始化…"
+						}
 						if Ready() {
 							return "已就绪"
 						}

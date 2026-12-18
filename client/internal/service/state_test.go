@@ -66,3 +66,29 @@ func TestLifecycleGenerations(t *testing.T) {
 		t.Fatalf("新一代的停止回调没有执行：%d", stopped)
 	}
 }
+
+// 过期代次的 StopGen 不能停掉后来启动的新一代。
+func TestStopGenIgnoresStaleGeneration(t *testing.T) {
+	var life Lifecycle
+	gen1 := life.Begin()
+	gen2 := life.Begin()
+
+	if life.StopGen(gen1) {
+		t.Fatal("旧代次的 StopGen 不应返回 true")
+	}
+	if !life.Current(gen2) {
+		t.Fatal("旧代次的 StopGen 把新代次停掉了")
+	}
+
+	stopped := 0
+	life.SetStop(gen2, func() { stopped++ })
+	if !life.StopGen(gen2) {
+		t.Fatal("当前代次的 StopGen 应返回 true")
+	}
+	if stopped != 1 {
+		t.Fatalf("当前代次的停止回调执行了 %d 次", stopped)
+	}
+	if life.StopGen(gen2) {
+		t.Fatal("已经停掉的代次不应再次 StopGen 成功")
+	}
+}

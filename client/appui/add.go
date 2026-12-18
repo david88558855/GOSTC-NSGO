@@ -96,7 +96,7 @@ func addPage(cx *core.Scope, nav *base.Nav[Route], st *State, edit *Service, bac
 				Style:        core.Style{FlexGrow: 1},
 				ContentStyle: core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 24, Left: 16}, Gap: 16},
 				Children: []core.Node{
-					kindSection(cx, kind),
+					kindSection(cx, kind, editing),
 					basicSection(cx, name, address, key, tls, kind, editing),
 					core.Show{
 						When: func() bool { return kind.Get().NeedsListen() },
@@ -144,6 +144,9 @@ func card(cx *core.Scope, children ...core.Node) core.Node {
 
 // fieldLabel 是输入框上方的标签，带星号表示必填。
 func fieldLabel(cx *core.Scope, text string, required bool) core.Node {
+	if required {
+		text += " *"
+	}
 	return core.Text{
 		Content: text,
 		Style:   core.Style{FontSize: 14, Color: cx.Palette().TextMuted},
@@ -151,32 +154,39 @@ func fieldLabel(cx *core.Scope, text string, required bool) core.Node {
 }
 
 // kindSection 是「服务类型」卡片：三选一，下面一行随选中项变化的说明。
-func kindSection(cx *core.Scope, kind *core.Signal[Kind]) core.Node {
+// locked 为 true 时（编辑已有服务）不可切换类型：Update 按 key 索引且没有 type 字段，
+// 切换后保存只会报「key not found」。
+func kindSection(cx *core.Scope, kind *core.Signal[Kind], locked bool) core.Node {
 	return card(cx,
 		core.View{
 			Style: core.Style{Gap: 4},
 			Children: []core.Node{
 				sectionTitle(cx, "服务类型"),
 				core.Text{
-					ContentFunc: func() string { return kind.Get().Hint() },
-					Style:       core.Style{FontSize: 13, Color: cx.Palette().TextMuted},
+					ContentFunc: func() string {
+						if locked {
+							return "服务类型创建后不可修改，需更换请删除后重新添加"
+						}
+						return kind.Get().Hint()
+					},
+					Style: core.Style{FontSize: 13, Color: cx.Palette().TextMuted},
 				},
 			},
 		},
 		core.View{
 			Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 10},
 			Children: []core.Node{
-				kindChip(cx, kind, KindClient, lucide.Network()),
-				kindChip(cx, kind, KindTunnel, lucide.Globe()),
-				kindChip(cx, kind, KindP2P, lucide.ArrowLeftRight()),
+				kindChip(cx, kind, KindClient, lucide.Network(), locked),
+				kindChip(cx, kind, KindTunnel, lucide.Globe(), locked),
+				kindChip(cx, kind, KindP2P, lucide.ArrowLeftRight(), locked),
 			},
 		},
 	)
 }
 
-// kindChip 是一个类型选项，选中时浅蓝底。
-func kindChip(cx *core.Scope, kind *core.Signal[Kind], k Kind, icon *core.SVG) core.Node {
-	return core.View{
+// kindChip 是一个类型选项，选中时浅蓝底。locked 时只展示、不响应点击。
+func kindChip(cx *core.Scope, kind *core.Signal[Kind], k Kind, icon *core.SVG, locked bool) core.Node {
+	chip := core.View{
 		StyleFunc: func() core.Style {
 			selected := kind.Get() == k
 			bg := pal(cx, "chip")
@@ -196,7 +206,6 @@ func kindChip(cx *core.Scope, kind *core.Signal[Kind], k Kind, icon *core.SVG) c
 				BorderColor:  border,
 			}
 		},
-		OnPress: func(core.PressEvent) { kind.Set(k) },
 		Children: []core.Node{
 			core.Icon{
 				SVG:   icon,
@@ -211,6 +220,10 @@ func kindChip(cx *core.Scope, kind *core.Signal[Kind], k Kind, icon *core.SVG) c
 			},
 		},
 	}
+	if !locked {
+		chip.OnPress = func(core.PressEvent) { kind.Set(k) }
+	}
+	return chip
 }
 
 // inputBox 是带描边的输入框。
@@ -251,7 +264,7 @@ func basicSection(cx *core.Scope, name, address, key *core.Signal[string], tls *
 		core.View{
 			Style: core.Style{Gap: 8},
 			Children: []core.Node{
-				fieldLabel(cx, "管理端地址 *", true),
+				fieldLabel(cx, "管理端地址", true),
 				inputBox(cx, core.Input{
 					Value:          address.Get,
 					OnChange:       address.Set,
@@ -269,7 +282,7 @@ func basicSection(cx *core.Scope, name, address, key *core.Signal[string], tls *
 		core.View{
 			Style: core.Style{Gap: 8},
 			Children: []core.Node{
-				fieldLabel(cx, "密钥 *", true),
+				fieldLabel(cx, "密钥", true),
 				core.View{
 					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 					Children: []core.Node{
@@ -381,7 +394,7 @@ func listenSection(cx *core.Scope, bind, port *core.Signal[string]) core.Node {
 		core.View{
 			Style: core.Style{Gap: 8},
 			Children: []core.Node{
-				fieldLabel(cx, "监听端口 *", true),
+				fieldLabel(cx, "监听端口", true),
 				inputBox(cx, core.Input{
 					Value:        port.Get,
 					OnChange:     port.Set,

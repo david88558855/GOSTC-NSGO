@@ -46,16 +46,23 @@ func (svc *Client) Start() error {
 
 	first := make(chan error, 1)
 	go func() {
-		err := svc.run(gen)
+		err := SafeRun(func() error { return svc.run(gen) })
 		select {
 		case first <- err:
 		default:
 		}
 		// 连上之后又断开：只要这一代还在，就每 5 秒重连一次。
 		for svc.life.Current(gen) && State.Get(svc.stateKey()) {
-			if err := svc.run(gen); err != nil {
+			err := SafeRun(func() error { return svc.run(gen) })
+			if !svc.life.Current(gen) || !State.Get(svc.stateKey()) {
+				break
+			}
+			if err != nil {
 				common.Logger.AddLog("client", svc.key+"客户端连接异常断开，等待5秒重试，err:"+err.Error())
 				time.Sleep(time.Second * 5)
+			} else {
+				// 连接被对端正常关闭：留一点间隔再重连，避免极端情况下空转重连。
+				time.Sleep(time.Second)
 			}
 		}
 	}()
@@ -63,9 +70,11 @@ func (svc *Client) Start() error {
 	select {
 	case err := <-first:
 		if err != nil {
-			// 首次连接就失败：停掉这一代，把错误交给界面，界面上的开关保持关闭。
-			svc.life.Stop()
-			State.Set(svc.stateKey(), false)
+			// 首次连接就失败：只停自己这一代。若用户已经快速关掉又重开，
+			// 新一代已经启动，旧代的错误不能把新一代也停掉。
+			if svc.life.StopGen(gen) {
+				State.Set(svc.stateKey(), false)
+			}
 			return err
 		}
 		return nil
@@ -77,10 +86,15 @@ func (svc *Client) Start() error {
 func (svc *Client) Stop() {
 	State.Set(svc.stateKey(), false)
 	svc.life.Stop()
-	svc.svcMap.Range(func(key, value any) bool {
+	// 不仅要移除已运行的代理，还要清掉用来去重的 updateTag：
+	// 否则再次启动时服务端用相同 updateTag 重发配置，会被 checkUpdate
+	// 当成「已应用」跳过，代理就再也起不来了。
+	svc.svcMap.Range(func(key, _ any) bool {
 		service.Del(key.(string))
 		return true
 	})
+	svc.svcMap.Clear()
+	svc.svcUpdateMap.Clear()
 }
 
 func (svc *Client) IsRunning() bool {
@@ -168,6 +182,13 @@ func (svc *Client) run(gen int) error {
 	go svc.ping(client)
 	// 开启证书目录变动监听
 	certWatcherDone := certWatcher(client)
+	// 断线退出（或这一代被取代）时也要关掉 watcher，否则每次重连都会漏一个。
+	// watcher.Close 可重复调用，不会和 Stop 里的关闭冲突。
+	defer func() {
+		if certWatcherDone != nil {
+			certWatcherDone()
+		}
+	}()
 	var once sync.Once
 	svc.life.SetStop(gen, func() {
 		once.Do(func() {

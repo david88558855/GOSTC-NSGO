@@ -35,9 +35,9 @@ func ValidateLocalIP(ip string) bool {
 	return false
 }
 
-// 验证端口
+// 验证端口：1 - 65535，不接受 0 和前导 0
 func ValidatePort(port string) bool {
-	compile := regexp.MustCompile("^([0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$")
+	compile := regexp.MustCompile("^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$")
 	return compile.MatchString(port)
 }
 

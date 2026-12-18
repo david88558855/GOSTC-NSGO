@@ -3,6 +3,7 @@ package appui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -59,6 +60,21 @@ func logsPage(cx *core.Scope, nav *base.Nav[Route], st *State, back func(), dept
 	}
 
 	refresh := func() { items.Set(Logs()) }
+
+	// 打开日志页时每秒刷新一次：否则日志页只是进入那一刻的快照，
+	// 后台新增的日志看不到。定时器挂在页面作用域上，离开页面随之停止。
+	var stopTick func() bool
+	var tick func()
+	tick = func() {
+		items.Set(Logs())
+		stopTick = cx.AfterFunc(time.Second, tick)
+	}
+	stopTick = cx.AfterFunc(time.Second, tick)
+	cx.Cleanup(func() {
+		if stopTick != nil {
+			stopTick()
+		}
+	})
 
 	return ui.NavPage(cx, base.NavPage{
 		Title:  "日志",

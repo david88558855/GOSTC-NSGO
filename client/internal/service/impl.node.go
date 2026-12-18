@@ -43,15 +43,21 @@ func (svc *Node) Start() error {
 
 	first := make(chan error, 1)
 	go func() {
-		err := svc.run(gen)
+		err := SafeRun(func() error { return svc.run(gen) })
 		select {
 		case first <- err:
 		default:
 		}
 		for svc.life.Current(gen) && State.Get(svc.stateKey()) {
-			if err := svc.run(gen); err != nil {
+			err := SafeRun(func() error { return svc.run(gen) })
+			if !svc.life.Current(gen) || !State.Get(svc.stateKey()) {
+				break
+			}
+			if err != nil {
 				common.Logger.AddLog("client", svc.key+"节点连接异常断开，等待5秒重试，err:"+err.Error())
 				time.Sleep(time.Second * 5)
+			} else {
+				time.Sleep(time.Second)
 			}
 		}
 	}()
@@ -59,8 +65,9 @@ func (svc *Node) Start() error {
 	select {
 	case err := <-first:
 		if err != nil {
-			svc.life.Stop()
-			State.Set(svc.stateKey(), false)
+			if svc.life.StopGen(gen) {
+				State.Set(svc.stateKey(), false)
+			}
 			return err
 		}
 		return nil
@@ -72,10 +79,12 @@ func (svc *Node) Start() error {
 func (svc *Node) Stop() {
 	State.Set(svc.stateKey(), false)
 	svc.life.Stop()
-	svc.svcMap.Range(func(key, value any) bool {
+	svc.svcMap.Range(func(key, _ any) bool {
 		service.Del(key.(string))
 		return true
 	})
+	svc.svcMap.Clear()
+	svc.svcUpdateMap.Clear()
 }
 
 func (svc *Node) IsRunning() bool {

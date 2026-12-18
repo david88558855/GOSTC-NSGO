@@ -146,9 +146,10 @@ type Settings struct {
 	LogLevel string `json:"logLevel"`
 }
 
-// defaultSettings 与截图一致：后台保活开、自启关、日志级别 info。
+// defaultSettings：后台保活开、启动后自启服务开、日志级别 info。
+// 新装或从未保存过设置的设备会用这组默认值；已保存的设置文件里显式写的值优先。
 func defaultSettings() Settings {
-	return Settings{KeepAlive: true, AutoStart: false, LogLevel: "info"}
+	return Settings{KeepAlive: true, AutoStart: true, LogLevel: "info"}
 }
 
 // backend 持有后端初始化状态。初始化只能做一次。

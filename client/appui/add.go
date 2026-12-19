@@ -414,18 +414,9 @@ func runSection(cx *core.Scope, autoStart *core.Signal[bool]) core.Node {
 		core.View{
 			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
 			Children: []core.Node{
-				core.View{
-					Style: core.Style{FlexGrow: 1, Gap: 4},
-					Children: []core.Node{
-						core.Text{
-							Content: "App 启动后自动运行",
-							Style:   core.Style{FontSize: 16, Color: cx.Palette().Text},
-						},
-						core.Text{
-							Content: "需要同时打开「设置 → 启动后自启服务」",
-							Style:   core.Style{FontSize: 13, Color: cx.Palette().TextMuted},
-						},
-					},
+				core.Text{
+					Content: "App 启动后自动运行",
+					Style:   core.Style{FlexGrow: 1, FontSize: 16, Color: cx.Palette().Text},
 				},
 				ui.Switch{
 					Label:    "App 启动后自动运行",

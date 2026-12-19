@@ -166,16 +166,15 @@ func autoStartFlag(on bool) int {
 type Settings struct {
 	// KeepAlive 有服务运行时挂上 Android 前台服务与 WAKE_LOCK。
 	KeepAlive bool `json:"keepAlive"`
-	// AutoStart 配合每个服务里的「App 启动后自动运行」开关使用。
-	AutoStart bool `json:"autoStart"`
 	// LogLevel 是 error / info / debug。
 	LogLevel string `json:"logLevel"`
 }
 
-// defaultSettings：后台保活开、启动后自启服务开、日志级别 info。
+// defaultSettings：后台保活开、日志级别 info。
 // 新装或从未保存过设置的设备会用这组默认值；已保存的设置文件里显式写的值优先。
+// App 启动后自启服务是常开行为，不在这里提供开关（旧的 autoStart 字段会被忽略）。
 func defaultSettings() Settings {
-	return Settings{KeepAlive: true, AutoStart: true, LogLevel: "info"}
+	return Settings{KeepAlive: true, LogLevel: "info"}
 }
 
 // backend 持有后端初始化状态。初始化只能做一次。
@@ -214,7 +213,7 @@ func backendBasePath() string {
 //
 // restore 会逐个启动自启的服务，每个阻塞约两秒并发起网络连接，
 // 所以调用方必须在后台协程里跑，绝不能挡住首帧渲染。
-func InitBackend(basePath string, autoStart bool) error {
+func InitBackend(basePath string) error {
 	backend.once.Do(func() {
 		if basePath == "" {
 			basePath = "."
@@ -267,8 +266,8 @@ func InitBackend(basePath string, autoStart bool) error {
 		backend.ready = true
 		backend.mu.Unlock()
 
-		// 恢复已保存的服务；总开关打开时才按各服务的自动运行标记自启。
-		restore(autoStart)
+		// 恢复已保存的服务，按各服务的自动运行标记自启。
+		restore()
 	})
 	backend.mu.RLock()
 	defer backend.mu.RUnlock()
@@ -279,12 +278,9 @@ func InitBackend(basePath string, autoStart bool) error {
 //
 // 每个 Start 会阻塞约两秒，所以自启的服务并发启动：串行的话，
 // 5 个服务就要卡住界面 10 秒。
-func restore(autoStart bool) {
+func restore() {
 	var wg sync.WaitGroup
 	start := func(svc rpcService.Service) {
-		if !autoStart {
-			return
-		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -596,7 +592,7 @@ func Ready() bool {
 }
 
 // LoadSettingsFrom 从指定数据目录读取设置文件，缺失或损坏时返回默认值。
-// 后端初始化之前就要读它：总开关决定是否自启已保存的服务。
+// 后端初始化之前就要读它：设置页在后端就绪前也要能显示当前设置。
 func LoadSettingsFrom(basePath string) Settings {
 	s := defaultSettings()
 	raw, err := os.ReadFile(filepath.Join(basePath, "settings.json"))

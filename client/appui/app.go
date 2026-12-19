@@ -193,7 +193,7 @@ func root(cx *core.Scope, hooks Hooks) core.Node {
 					err = fmt.Errorf("后端初始化崩溃：%v", r)
 				}
 			}()
-			err = InitBackend(basePath, LoadSettingsFrom(basePath).AutoStart)
+			err = InitBackend(basePath)
 		}()
 		cx.Post(func() {
 			if err != nil {

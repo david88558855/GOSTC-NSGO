@@ -94,23 +94,15 @@ func sdkSection(cx *core.Scope, st *State) core.Node {
 	)
 }
 
-// runModeSection 是「运行方式」卡片：平台专属的一行（安卓的后台保活、
-// Windows 的开机自启）加共用的「启动后自启服务」。
+// runModeSection 是「运行方式」卡片：只放平台专属的一行开关
+// （安卓的后台保活、Windows 的开机自启）。App 启动后自启服务是常开行为，
+// 不在设置里暴露开关。
 func runModeSection(cx *core.Scope, st *State, update func(func(Settings) Settings)) core.Node {
 	children := []core.Node{sectionTitle(cx, "运行方式")}
 	if st.hooks.RunRow != nil {
 		title, detail, checked, onChange := st.hooks.RunRow(st, update)
-		children = append(children,
-			switchRow(cx, title, detail, checked, onChange),
-			core.View{Style: core.Style{Height: core.Pt(1), Background: cx.Palette().Border}},
-		)
+		children = append(children, switchRow(cx, title, detail, checked, onChange))
 	}
-	children = append(children, switchRow(cx,
-		"启动后自启服务",
-		"配合每个服务里的「App 启动后自动运行」开关使用",
-		func() bool { return st.settings.Get().AutoStart },
-		func(on bool) { update(func(s Settings) Settings { s.AutoStart = on; return s }) },
-	))
 	return card(cx, children...)
 }
 

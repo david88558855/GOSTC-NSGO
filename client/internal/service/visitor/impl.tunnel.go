@@ -16,9 +16,14 @@ import (
 	"time"
 )
 
-// configClient 拉取隧道配置用的 HTTP 客户端：必须带超时，
-// 否则管理端不回包时 run() 会永远卡住，界面上却显示「运行中」。
-var configClient = &http.Client{Timeout: 15 * time.Second}
+// configClient 拉取隧道/P2P 配置用的 HTTP 客户端。
+//
+// 必须带超时：管理端不回包时 run() 会永远卡住，界面上却显示「运行中」。
+// 必须复用管理端统一的信任策略（自签证书跳过校验）：管理端「TLS 免配置」
+// 就是自签证书，默认 Transport 会严格校验证书，开 TLS 时这里直接报
+// x509: certificate signed by unknown authority —— 表现就是
+// 「控制台连得上、P2P 连不上」。
+var configClient = common.InsecureHTTPClient(15 * time.Second)
 
 // configLimit 是配置响应体的上限，防止异常服务端把内存撑爆。
 const configLimit = 1 << 20

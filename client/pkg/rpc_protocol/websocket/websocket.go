@@ -152,15 +152,21 @@ func Listen(addr string, upgrader *websocket.Upgrader) (net.Listener, error) {
 
 // Dial wraps websocket dial
 func Dial(url string, header http.Header, args ...interface{}) (net.Conn, error) {
-	dialer := websocket.DefaultDialer
-	if dialer.TLSClientConfig == nil {
-		dialer.TLSClientConfig = &tls.Config{}
+	// 不能直接改 websocket.DefaultDialer：那是全局共享对象，改了会污染同进程里
+	// 其他 websocket 调用方，并发拨号时还会产生数据竞态。
+	// 每次拨号复制一份 dialer，只在本连接上设置跳过证书校验（管理端免配置自签）。
+	dialer := *websocket.DefaultDialer
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	if websocket.DefaultDialer.TLSClientConfig != nil {
+		tlsConfig = websocket.DefaultDialer.TLSClientConfig.Clone()
 	}
-	dialer.TLSClientConfig.InsecureSkipVerify = true
+	tlsConfig.InsecureSkipVerify = true
+	dialer.TLSClientConfig = tlsConfig
+
 	if len(args) > 0 {
 		d, ok := args[0].(*websocket.Dialer)
-		if ok {
-			dialer = d
+		if ok && d != nil {
+			dialer = *d
 		}
 	}
 	c, _, err := dialer.Dial(url, header)

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"github.com/lesismal/arpc"
+	"gostc-sub/internal/common"
 	"net/http"
+	"time"
 )
 
 func ServerDomainHandle(client *arpc.Client, proxyBaseUrl string) {
@@ -46,7 +48,9 @@ func domainRequestDo(baseUrl string, data domainRequestData) error {
 	if err != nil {
 		return err
 	}
-	response, err := http.DefaultClient.Do(request)
+	// proxy 的 API 也可能是自签 https：与访问管理端保持同一套信任策略，
+	// 否则开了 TLS 的 proxy 会在这里被严格校验挡住，域名证书下发失败。
+	response, err := common.InsecureHTTPClient(15 * time.Second).Do(request)
 	if err != nil {
 		return err
 	}

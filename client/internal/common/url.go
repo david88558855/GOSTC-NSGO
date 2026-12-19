@@ -1,7 +1,6 @@
 package common
 
 import (
-	"crypto/tls"
 	"net/http"
 	"net/url"
 	"strings"
@@ -95,9 +94,9 @@ func (g *generate) refresh() {
 	g.expAt = time.Now().Add(time.Second * 30).UnixNano()
 }
 
-var tr = &http.Transport{
-	TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-}
+// 探测重定向用的 Transport 与 InsecureHTTPClient 共用同一个（见 http_client.go），
+// 保证「探测地址」「RPC 拨号」「拉配置」三条链路对自签证书的信任策略完全一致。
+var tr = insecureTransport
 
 // urlTimeout 是解析重定向时的总超时。管理端挂了或故意不回包时，
 // 不能让 WsUrl/HttpUrl 卡在 TCP 连接上（默认可达分钟级），

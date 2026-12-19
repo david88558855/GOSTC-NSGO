@@ -25,6 +25,18 @@ func TestOldAutoStartSettingIgnored(t *testing.T) {
 	}
 }
 
+// 损坏或旧版本写入的未知日志级别回落到 info，界面不会出现三个选项都没选中。
+func TestLoadSettingsNormalizesLogLevel(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"),
+		[]byte(`{"keepAlive":true,"logLevel":"warn"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadSettingsFrom(dir).LogLevel; got != "info" {
+		t.Fatalf("未知日志级别应回落 info，实际 %q", got)
+	}
+}
+
 // 设置页不再显示「启动后自启服务」开关，添加页不再显示配套提示。
 func TestAutoStartSettingRemovedFromUI(t *testing.T) {
 	dir := t.TempDir()

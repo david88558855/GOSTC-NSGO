@@ -26,7 +26,7 @@ type generate struct {
 func (g *generate) WsUrl() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if time.Now().UnixNano() > g.expAt {
+	if g.expAt == 0 || time.Now().UnixNano() > g.expAt {
 		g.refresh()
 	}
 	return g.wsUrl
@@ -35,23 +35,21 @@ func (g *generate) WsUrl() string {
 func (g *generate) HttpUrl() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if time.Now().UnixNano() > g.expAt {
+	if g.expAt == 0 || time.Now().UnixNano() > g.expAt {
 		g.refresh()
 	}
 	return g.apiUrl
 }
 
 func NewGenerateUrl(tls bool, address string) GenerateUrl {
-	g := &generate{
+	// 不在构造时解析地址：解析要发 HTTP 请求跟踪重定向，最坏 8 秒；
+	// 启动恢复多条服务时串行等待会把「正在启动」拖很久。
+	// 第一次取 URL 时再加锁解析（各服务在自己的 goroutine 里并发解析）。
+	return &generate{
 		tls:     tls,
 		address: address,
-		apiUrl:  "",
-		wsUrl:   "",
 		mu:      &sync.Mutex{},
-		expAt:   time.Now().UnixNano(),
 	}
-	g.refresh()
-	return g
 }
 
 // splitScheme 去掉地址里自带的协议前缀，并返回最终是否走 TLS。

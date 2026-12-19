@@ -20,6 +20,7 @@ type Node struct {
 	svcMap       *sync.Map
 	svcUpdateMap *sync.Map
 	life         Lifecycle
+	opMu         sync.Mutex
 }
 
 func NewNode(url common.GenerateUrl, key, proxyBaseUrl string) *Node {
@@ -36,7 +37,9 @@ func NewNode(url common.GenerateUrl, key, proxyBaseUrl string) *Node {
 func (svc *Node) stateKey() string { return ClientStateKey(svc.key) }
 
 func (svc *Node) Start() error {
+	svc.opMu.Lock()
 	if !State.Begin(svc.stateKey()) {
+		svc.opMu.Unlock()
 		return errors.New("客户端已在运行中")
 	}
 	gen := svc.life.Begin()
@@ -61,6 +64,7 @@ func (svc *Node) Start() error {
 			}
 		}
 	}()
+	svc.opMu.Unlock()
 
 	select {
 	case err := <-first:
@@ -77,6 +81,8 @@ func (svc *Node) Start() error {
 }
 
 func (svc *Node) Stop() {
+	svc.opMu.Lock()
+	defer svc.opMu.Unlock()
 	State.Set(svc.stateKey(), false)
 	svc.life.Stop()
 	svc.svcMap.Range(func(key, _ any) bool {
@@ -92,6 +98,9 @@ func (svc *Node) IsRunning() bool {
 }
 
 func (svc *Node) run(gen int) (err error) {
+	if !svc.life.Current(gen) || !State.Get(svc.stateKey()) {
+		return nil
+	}
 	if svc.key == "" {
 		return errors.New("please entry key")
 	}
@@ -165,7 +174,14 @@ func (svc *Node) run(gen int) (err error) {
 	event.PortCheckHandle(client)
 	event.ServerDomainHandle(client, svc.proxyBaseUrl)
 	event.StopHandle(client, func() {
-		svc.Stop()
+		// 服务端要求停止：异步再确认本代次仍有效后停服务。
+		// 不能在回调里直接 svc.Stop()：用户同时点停止时 Stop 持有 opMu 并可能
+		// 正卡在 client.Stop 等回调返回，同步回调会互相等待形成死锁。
+		go func() {
+			if svc.life.Current(gen) {
+				svc.Stop()
+			}
+		}()
 	})
 	go svc.ping(client)
 	var once sync.Once

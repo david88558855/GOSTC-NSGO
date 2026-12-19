@@ -18,6 +18,7 @@ type P2P struct {
 	bindPort int
 	bindAddr string
 	life     service2.Lifecycle
+	opMu     sync.Mutex
 }
 
 func NewP2P(url common.GenerateUrl, key, bindAddr string, bindPort int) *P2P {
@@ -33,7 +34,9 @@ func NewP2P(url common.GenerateUrl, key, bindAddr string, bindPort int) *P2P {
 func (svc *P2P) stateKey() string { return service2.P2PStateKey(svc.key) }
 
 func (svc *P2P) Start() error {
+	svc.opMu.Lock()
 	if !service2.State.Begin(svc.stateKey()) {
+		svc.opMu.Unlock()
 		return errors.New("P2P隧道已在运行中")
 	}
 	gen := svc.life.Begin()
@@ -60,6 +63,7 @@ func (svc *P2P) Start() error {
 			}
 		}
 	}()
+	svc.opMu.Unlock()
 
 	select {
 	case err := <-first:
@@ -77,6 +81,8 @@ func (svc *P2P) Start() error {
 }
 
 func (svc *P2P) Stop() {
+	svc.opMu.Lock()
+	defer svc.opMu.Unlock()
 	service2.State.Set(svc.stateKey(), false)
 	svc.life.Stop()
 }
@@ -86,6 +92,9 @@ func (svc *P2P) IsRunning() bool {
 }
 
 func (svc *P2P) run(gen int) error {
+	if !svc.life.Current(gen) || !service2.State.Get(svc.stateKey()) {
+		return nil
+	}
 	if svc.key == "" {
 		return errors.New("please entry key")
 	}

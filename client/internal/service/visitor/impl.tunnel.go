@@ -46,6 +46,7 @@ type Tunnel struct {
 	bindPort int
 	bindAddr string
 	life     service2.Lifecycle
+	opMu     sync.Mutex
 }
 
 func NewTunnel(url common.GenerateUrl, key, bindAddr string, bindPort int) *Tunnel {
@@ -61,7 +62,9 @@ func NewTunnel(url common.GenerateUrl, key, bindAddr string, bindPort int) *Tunn
 func (svc *Tunnel) stateKey() string { return service2.TunnelStateKey(svc.key) }
 
 func (svc *Tunnel) Start() error {
+	svc.opMu.Lock()
 	if !service2.State.Begin(svc.stateKey()) {
+		svc.opMu.Unlock()
 		return errors.New("私有隧道已在运行中")
 	}
 	gen := svc.life.Begin()
@@ -88,6 +91,7 @@ func (svc *Tunnel) Start() error {
 			}
 		}
 	}()
+	svc.opMu.Unlock()
 
 	select {
 	case err := <-first:
@@ -105,6 +109,8 @@ func (svc *Tunnel) Start() error {
 }
 
 func (svc *Tunnel) Stop() {
+	svc.opMu.Lock()
+	defer svc.opMu.Unlock()
 	service2.State.Set(svc.stateKey(), false)
 	svc.life.Stop()
 }
@@ -114,6 +120,9 @@ func (svc *Tunnel) IsRunning() bool {
 }
 
 func (svc *Tunnel) run(gen int) error {
+	if !svc.life.Current(gen) || !service2.State.Get(svc.stateKey()) {
+		return nil
+	}
 	if svc.key == "" {
 		return errors.New("please entry key")
 	}

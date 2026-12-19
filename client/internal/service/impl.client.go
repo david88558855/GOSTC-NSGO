@@ -24,6 +24,9 @@ type Client struct {
 	svcMap       *sync.Map
 	svcUpdateMap *sync.Map
 	life         Lifecycle
+	// opMu 让「Start 建立新一代」与「Stop 停当代」串行执行，
+	// 避免 Stop 在 Start 的 Begin 之间穿插把刚启动的新一代误停。
+	opMu sync.Mutex
 }
 
 func NewClient(url common.GenerateUrl, key string) *Client {
@@ -39,7 +42,9 @@ func NewClient(url common.GenerateUrl, key string) *Client {
 func (svc *Client) stateKey() string { return ClientStateKey(svc.key) }
 
 func (svc *Client) Start() error {
+	svc.opMu.Lock()
 	if !State.Begin(svc.stateKey()) {
+		svc.opMu.Unlock()
 		return errors.New("客户端已在运行中")
 	}
 	gen := svc.life.Begin()
@@ -66,6 +71,7 @@ func (svc *Client) Start() error {
 			}
 		}
 	}()
+	svc.opMu.Unlock()
 
 	select {
 	case err := <-first:
@@ -84,6 +90,8 @@ func (svc *Client) Start() error {
 }
 
 func (svc *Client) Stop() {
+	svc.opMu.Lock()
+	defer svc.opMu.Unlock()
 	State.Set(svc.stateKey(), false)
 	svc.life.Stop()
 	// 不仅要移除已运行的代理，还要清掉用来去重的 updateTag：
@@ -102,6 +110,9 @@ func (svc *Client) IsRunning() bool {
 }
 
 func (svc *Client) run(gen int) error {
+	if !svc.life.Current(gen) || !State.Get(svc.stateKey()) {
+		return nil
+	}
 	if svc.key == "" {
 		return errors.New("please entry key")
 	}
@@ -173,7 +184,14 @@ func (svc *Client) run(gen int) error {
 	event.P2PHandle(client, callback, checkUpdate)
 	event.CustomCfgHandle(client, callback, checkUpdate)
 	event.StopHandle(client, func() {
-		svc.Stop()
+		// 服务端要求停止：异步再确认本代次仍有效后停服务。
+		// 不能在回调里直接 svc.Stop()：用户同时点停止时 Stop 持有 opMu 并可能
+		// 正卡在 client.Stop 等回调返回，同步回调会互相等待形成死锁。
+		go func() {
+			if svc.life.Current(gen) {
+				svc.Stop()
+			}
+		}()
 	})
 	event.RemoveHandle(client, func(key string) {
 		svc.svcMap.Delete(key)

@@ -1,6 +1,10 @@
 package common
 
-import "testing"
+import (
+	"net"
+	"testing"
+	"time"
+)
 
 func TestSplitSchemeDetectsProtocol(t *testing.T) {
 	cases := []struct {
@@ -40,5 +44,30 @@ func TestGenerateUrlMalformedAddressDoesNotPanic(t *testing.T) {
 			_ = g.HttpUrl()
 			_ = g.WsUrl()
 		}()
+	}
+}
+
+// NewGenerateUrl 不能在构造时发网络请求解析地址：管理端不可达时最坏要等 8 秒，
+// 启动恢复多条服务会串行卡住「正在启动」。
+func TestNewGenerateUrlIsLazy(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			// 接受连接但不回 HTTP 响应，构造时若发请求就会卡到超时。
+			_ = c
+		}
+	}()
+	start := time.Now()
+	_ = NewGenerateUrl(false, ln.Addr().String())
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("构造 GenerateUrl 耗时 %v，不应在构造时发起网络请求", d)
 	}
 }

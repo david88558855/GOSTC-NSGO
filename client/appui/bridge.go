@@ -284,7 +284,14 @@ func restore() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = svc.Start()
+			defer func() {
+				if r := recover(); r != nil {
+					Log(fmt.Sprintf("启动服务崩溃：%v", r))
+				}
+			}()
+			if err := svc.Start(); err != nil {
+				Log("启动服务失败：" + err.Error())
+			}
 		}()
 	}
 	for _, key := range global.ClientFS.ListKeys() {
@@ -404,9 +411,20 @@ func keyTaken(key string) bool {
 	return false
 }
 
+// requireReady 保证后端存储已经建好；初始化期间或失败后调用存储会空指针。
+func requireReady() error {
+	if !Ready() {
+		return errors.New("后端尚未就绪，请稍后再试")
+	}
+	return nil
+}
+
 // Create 新增一条服务。
 func (f Form) Create() error {
 	if err := f.Validate(); err != nil {
+		return err
+	}
+	if err := requireReady(); err != nil {
 		return err
 	}
 	if keyTaken(f.Key) {
@@ -450,6 +468,9 @@ func (f Form) Update() error {
 	if err := f.Validate(); err != nil {
 		return err
 	}
+	if err := requireReady(); err != nil {
+		return err
+	}
 	switch f.Kind {
 	case KindClient:
 		return clientSvc.Service.Update(clientSvc.UpdateReq{
@@ -485,6 +506,9 @@ func (f Form) Update() error {
 
 // Delete 删除一条服务并停止它。
 func Delete(kind Kind, key string) error {
+	if err := requireReady(); err != nil {
+		return err
+	}
 	switch kind {
 	case KindClient:
 		return clientSvc.Service.Delete(clientSvc.DeleteReq{Key: key})
@@ -499,6 +523,9 @@ func Delete(kind Kind, key string) error {
 // SetRunning 启动或停止一条服务。
 // 后端的 Start 会阻塞约两秒并发起网络连接，调用方必须在后台协程里跑。
 func SetRunning(kind Kind, key string, run bool) error {
+	if err := requireReady(); err != nil {
+		return err
+	}
 	status := 2
 	if run {
 		status = 1
@@ -602,7 +629,9 @@ func LoadSettingsFrom(basePath string) Settings {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return defaultSettings()
 	}
-	if s.LogLevel == "" {
+	switch s.LogLevel {
+	case "error", "info", "debug":
+	default:
 		s.LogLevel = "info"
 	}
 	return s

@@ -172,6 +172,32 @@ func (m *FileStorage) Update(key string, value interface{}) error {
 	return m.maybePersist()
 }
 
+// Rename 把键 oldKey 改名为 newKey，值不变、顺序不变。
+// 已存在 oldKey 时新键不能与已有键冲突；oldKey 不存在时报错。
+func (m *FileStorage) Rename(oldKey, newKey string) error {
+	if oldKey == newKey {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	idx, exists := m.index[oldKey]
+	if !exists {
+		return fmt.Errorf("key %s not found", oldKey)
+	}
+	if newKey == "" {
+		return fmt.Errorf("new key is empty")
+	}
+	if _, occupied := m.index[newKey]; occupied {
+		return fmt.Errorf("key %s already exists", newKey)
+	}
+	m.data[idx].Key = newKey
+	delete(m.index, oldKey)
+	m.index[newKey] = idx
+	m.dirty = true
+	return m.maybePersist()
+}
+
 // Delete 删除对象
 func (m *FileStorage) Delete(key string) error {
 	m.mu.Lock()

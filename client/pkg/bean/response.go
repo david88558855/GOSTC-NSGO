@@ -8,11 +8,8 @@ import (
 )
 
 const (
-	OK            = 0 // 成功
-	FAIL          = 1 // 失败
-	AUTH_INVALID  = 2 // 登录失效
-	AUTH_NO_LOGIN = 3 // 未登录
-	AUTH_NO_ALLOW = 4 // 不允许
+	OK   = 0 // 成功
+	FAIL = 1 // 失败
 )
 
 type response struct{}
@@ -44,27 +41,6 @@ func (response) Fail(c *gin.Context, msg string) {
 	c.JSON(200, gin.H{
 		"code": FAIL,
 		"msg":  msg,
-	})
-}
-
-func (response) AuthInvalid(c *gin.Context) {
-	c.JSON(200, gin.H{
-		"code": AUTH_INVALID,
-		"msg":  "登录失效",
-	})
-}
-
-func (response) AuthNoLogin(c *gin.Context) {
-	c.JSON(200, gin.H{
-		"code": AUTH_NO_LOGIN,
-		"msg":  "未登录",
-	})
-}
-
-func (response) AuthNoAllow(c *gin.Context) {
-	c.JSON(200, gin.H{
-		"code": AUTH_NO_ALLOW,
-		"msg":  "权限不足",
 	})
 }
 

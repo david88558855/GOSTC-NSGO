@@ -91,6 +91,8 @@ func (s Service) Title() string {
 }
 
 // Form 是添加/编辑服务表单的字段。
+// 编辑已有服务时同时给出旧标识（OldKind/OldKey），Update 据此定位原记录，
+// 支持把密钥与类型改成新的。
 type Form struct {
 	Kind      Kind
 	Name      string
@@ -100,6 +102,8 @@ type Form struct {
 	Port      string
 	Tls       bool
 	AutoStart bool
+	OldKind   Kind
+	OldKey    string
 }
 
 // Validate 按界面上的提示校验表单。
@@ -463,13 +467,41 @@ func (f Form) Create() error {
 	return errors.New("未知的服务类型")
 }
 
-// Update 修改一条已存在的服务。运行中的服务要先停止。
+// Update 修改一条已存在的服务，可以改全部字段（含密钥与服务类型）。
+// 运行中的服务要先停止。旧标识（OldKind/OldKey）为空时退化为按当前 Kind/Key 原地保存。
 func (f Form) Update() error {
 	if err := f.Validate(); err != nil {
 		return err
 	}
 	if err := requireReady(); err != nil {
 		return err
+	}
+	oldKind, oldKey := f.OldKind, f.OldKey
+	if oldKind == "" || oldKey == "" {
+		oldKind, oldKey = f.Kind, f.Key
+	}
+	if !oldKind.valid() {
+		return errors.New("未知的服务类型")
+	}
+	// 原记录必须存在：防止编辑页停留期间记录被删掉后保存出一条「幽灵」记录。
+	if !serviceExists(oldKind, oldKey) {
+		return errors.New("服务不存在，可能已被删除")
+	}
+	// 新密钥被别的服务占用：不同类型不能共用密钥，同类型会覆盖。
+	if f.Key != oldKey && keyTaken(f.Key) {
+		return fmt.Errorf("密钥 %s 已被其它服务使用，不同类型的服务不能共用同一个密钥", f.Key)
+	}
+	// 运行中的服务不能改：先停掉再改。
+	if running(oldKind, oldKey) {
+		return errors.New("服务正在运行中，请停止运行后修改")
+	}
+	if oldKind != f.Kind {
+		// 改类型：从旧类型迁到新类型。新类型先创建成功，再删旧记录；
+		// 创建失败（例如端口被占用）时旧记录原样保留，不会丢服务。
+		if err := f.Create(); err != nil {
+			return err
+		}
+		return Delete(oldKind, oldKey)
 	}
 	switch f.Kind {
 	case KindClient:
@@ -478,12 +510,14 @@ func (f Form) Update() error {
 			Address:   f.Address,
 			Tls:       tlsFlag(f.Tls),
 			Key:       f.Key,
+			OldKey:    oldKey,
 			AutoStart: autoStartFlag(f.AutoStart),
 		})
 	case KindTunnel:
 		return tunnelSvc.Service.Update(tunnelSvc.UpdateReq{
 			Name:      f.Name,
 			Key:       f.Key,
+			OldKey:    oldKey,
 			Bind:      f.Bind,
 			Port:      f.Port,
 			Address:   f.Address,
@@ -494,6 +528,7 @@ func (f Form) Update() error {
 		return p2pSvc.Service.Update(p2pSvc.UpdateReq{
 			Name:      f.Name,
 			Key:       f.Key,
+			OldKey:    oldKey,
 			Bind:      f.Bind,
 			Port:      f.Port,
 			Address:   f.Address,
@@ -502,6 +537,42 @@ func (f Form) Update() error {
 		})
 	}
 	return errors.New("未知的服务类型")
+}
+
+// valid 报告类型是否属于三种已知服务。
+func (k Kind) valid() bool {
+	return k == KindClient || k == KindTunnel || k == KindP2P
+}
+
+// serviceExists 报告指定类型的存储里是否存在这条记录。
+func serviceExists(kind Kind, key string) bool {
+	var store *fs.FileStorage
+	switch kind {
+	case KindClient:
+		store = global.ClientFS
+	case KindTunnel:
+		store = global.TunnelFS
+	case KindP2P:
+		store = global.P2PFS
+	}
+	if store == nil {
+		return false
+	}
+	_, ok := store.Get(key)
+	return ok
+}
+
+// running 报告这条服务当前是否在运行（按运行状态表判断）。
+func running(kind Kind, key string) bool {
+	switch kind {
+	case KindClient:
+		return rpcService.State.Get(rpcService.ClientStateKey(key))
+	case KindTunnel:
+		return rpcService.State.Get(rpcService.TunnelStateKey(key))
+	case KindP2P:
+		return rpcService.State.Get(rpcService.P2PStateKey(key))
+	}
+	return false
 }
 
 // Delete 删除一条服务并停止它。

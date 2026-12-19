@@ -55,6 +55,11 @@ func addPage(cx *core.Scope, nav *base.Nav[Route], st *State, edit *Service, bac
 			Tls:       tls.Get(),
 			AutoStart: autoStart.Get(),
 		}
+		if editing {
+			// 旧标识用来定位原记录：改密钥、改类型时据此做迁移。
+			f.OldKind = edit.Kind
+			f.OldKey = edit.Key
+		}
 		if err := f.Validate(); err != nil {
 			errMsg.Set(err.Error())
 			return
@@ -96,8 +101,8 @@ func addPage(cx *core.Scope, nav *base.Nav[Route], st *State, edit *Service, bac
 				Style:        core.Style{FlexGrow: 1},
 				ContentStyle: core.Style{Padding: core.Edges{Top: 16, Right: 16, Bottom: 24, Left: 16}, Gap: 16},
 				Children: []core.Node{
-					kindSection(cx, kind, editing),
-					basicSection(cx, name, address, key, tls, kind, editing),
+					kindSection(cx, kind),
+					basicSection(cx, name, address, key, tls, kind),
 					core.Show{
 						When: func() bool { return kind.Get().NeedsListen() },
 						Then: func(cx *core.Scope) core.Node { return listenSection(cx, bind, port) },
@@ -154,38 +159,32 @@ func fieldLabel(cx *core.Scope, text string, required bool) core.Node {
 }
 
 // kindSection 是「服务类型」卡片：三选一，下面一行随选中项变化的说明。
-// locked 为 true 时（编辑已有服务）不可切换类型：Update 按 key 索引且没有 type 字段，
-// 切换后保存只会报「key not found」。
-func kindSection(cx *core.Scope, kind *core.Signal[Kind], locked bool) core.Node {
+// 编辑已有服务时同样可以切换：保存时后端会把服务从旧存储迁移到新类型的存储。
+func kindSection(cx *core.Scope, kind *core.Signal[Kind]) core.Node {
 	return card(cx,
 		core.View{
 			Style: core.Style{Gap: 4},
 			Children: []core.Node{
 				sectionTitle(cx, "服务类型"),
 				core.Text{
-					ContentFunc: func() string {
-						if locked {
-							return "服务类型创建后不可修改，需更换请删除后重新添加"
-						}
-						return kind.Get().Hint()
-					},
-					Style: core.Style{FontSize: 13, Color: cx.Palette().TextMuted},
+					ContentFunc: func() string { return kind.Get().Hint() },
+					Style:       core.Style{FontSize: 13, Color: cx.Palette().TextMuted},
 				},
 			},
 		},
 		core.View{
 			Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 10},
 			Children: []core.Node{
-				kindChip(cx, kind, KindClient, lucide.Network(), locked),
-				kindChip(cx, kind, KindTunnel, lucide.Globe(), locked),
-				kindChip(cx, kind, KindP2P, lucide.ArrowLeftRight(), locked),
+				kindChip(cx, kind, KindClient, lucide.Network()),
+				kindChip(cx, kind, KindTunnel, lucide.Globe()),
+				kindChip(cx, kind, KindP2P, lucide.ArrowLeftRight()),
 			},
 		},
 	)
 }
 
-// kindChip 是一个类型选项，选中时浅蓝底。locked 时只展示、不响应点击。
-func kindChip(cx *core.Scope, kind *core.Signal[Kind], k Kind, icon *core.SVG, locked bool) core.Node {
+// kindChip 是一个类型选项，选中时浅蓝底。
+func kindChip(cx *core.Scope, kind *core.Signal[Kind], k Kind, icon *core.SVG) core.Node {
 	chip := core.View{
 		StyleFunc: func() core.Style {
 			selected := kind.Get() == k
@@ -220,9 +219,7 @@ func kindChip(cx *core.Scope, kind *core.Signal[Kind], k Kind, icon *core.SVG, l
 			},
 		},
 	}
-	if !locked {
-		chip.OnPress = func(core.PressEvent) { kind.Set(k) }
-	}
+	chip.OnPress = func(core.PressEvent) { kind.Set(k) }
 	return chip
 }
 
@@ -246,7 +243,7 @@ func inputBox(cx *core.Scope, in core.Input) core.Node {
 }
 
 // basicSection 是「基本信息」卡片：备注名称、管理端地址、密钥、使用 TLS。
-func basicSection(cx *core.Scope, name, address, key *core.Signal[string], tls *core.Signal[bool], kind *core.Signal[Kind], editing bool) core.Node {
+func basicSection(cx *core.Scope, name, address, key *core.Signal[string], tls *core.Signal[bool], kind *core.Signal[Kind]) core.Node {
 	return card(cx,
 		sectionTitle(cx, "基本信息"),
 		core.View{
@@ -283,31 +280,7 @@ func basicSection(cx *core.Scope, name, address, key *core.Signal[string], tls *
 			Style: core.Style{Gap: 8},
 			Children: []core.Node{
 				fieldLabel(cx, "密钥", true),
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
-					Children: []core.Node{
-						core.View{
-							Style:    core.Style{FlexGrow: 1},
-							Children: []core.Node{keyInput(cx, key, editing)},
-						},
-						// 从剪贴板粘贴。编辑时隐藏：key 是服务的唯一标识，
-						// 改了它 Update 会按新 key 找不到旧记录而保存失败。
-						// 不用 ui.IconButton：它在 Row 里不绘制（拿不到确定高度），
-						// 和标题栏的图标按钮一样用 ui.Press 自己包一层。
-						core.Show{
-							When: func() bool { return !editing },
-							Then: func(cx *core.Scope) core.Node {
-								return iconButton(cx, lucide.ClipboardPaste(), "从剪贴板粘贴密钥", func() {
-									cx.ReadClipboard(func(text string) {
-										if t := strings.TrimSpace(text); t != "" {
-											key.Set(t)
-										}
-									})
-								})
-							},
-						},
-					},
-				},
+				keyInput(cx, key),
 				core.Text{
 					ContentFunc: func() string {
 						if kind.Get() == KindClient {
@@ -345,15 +318,14 @@ func basicSection(cx *core.Scope, name, address, key *core.Signal[string], tls *
 	)
 }
 
-// keyInput 是密钥输入框。编辑时只读：key 是服务的唯一标识，
-// 存储与运行状态都按它索引，改了会导致保存失败或服务错位。
-func keyInput(cx *core.Scope, key *core.Signal[string], readonly bool) core.Node {
+// keyInput 是密钥输入框。编辑时同样可改：保存时后端按旧 key 找到记录并把
+// 存储、运行状态与实例一并迁移到新 key。
+func keyInput(cx *core.Scope, key *core.Signal[string]) core.Node {
 	return inputBox(cx, core.Input{
 		Value:          key.Get,
 		OnChange:       key.Set,
 		Placeholder:    "密钥",
 		Label:          "密钥",
-		Readonly:       readonly,
 		TestID:         "input-key",
 		AutoCapitalize: core.AutoCapitalizeNone,
 		NoAutoCorrect:  true,
@@ -443,33 +415,5 @@ func submitButton(cx *core.Scope, submit func(), busy *core.Signal[bool], editin
 		OnPress:   submit,
 		Style:     core.Style{Width: core.Pct(100), Height: core.Pt(52), CornerRadius: 26},
 		TextStyle: core.Style{FontSize: 17, FontWeight: core.FontWeightSemibold},
-	}
-}
-
-// iconButton 是一个 40×40 的图标按钮：显式宽高的 core.Icon 才有确定尺寸可画。
-func iconButton(cx *core.Scope, svg *core.SVG, label string, onPress func()) core.Node {
-	return ui.Press{
-		Label:   label,
-		OnPress: onPress,
-		Scale:   0.94,
-		Style: core.Style{
-			Width:          core.Pt(40),
-			Height:         core.Pt(40),
-			AlignItems:     core.AlignCenter,
-			JustifyContent: core.JustifyCenter,
-			CornerRadius:   8,
-			Background:     pal(cx, "chip"),
-		},
-		Children: []core.Node{
-			core.Icon{
-				SVG:   svg,
-				Label: label,
-				Style: core.Style{
-					Width:  core.Pt(22),
-					Height: core.Pt(22),
-					Color:  cx.Palette().Text,
-				},
-			},
-		},
 	}
 }

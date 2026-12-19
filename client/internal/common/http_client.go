@@ -6,23 +6,39 @@ import (
 	"time"
 )
 
-// 客户端访问管理端有三条链路：重定向探测（url.go 的 parseUrl）、
-// RPC 的 WebSocket 拨号（pkg/rpc_protocol/websocket）、以及拉取隧道/P2P 配置
-// 的 HTTP 请求（impl.tunnel.go 的 fetchConfig）。
+// TLS 信任策略（全局统一）：
 //
 // 管理端「TLS 免配置」默认签的是自签证书，系统根证书池里没有它。
-// 前两条链路一直是跳过校验的，第三条曾经用默认 Transport（严格校验），
-// 结果开着 TLS 时 P2P/隧道拉配置直接报
-// x509: certificate signed by unknown authority，服务起不来。
-// 三条链路必须保持同一套信任策略，否则就是「连得上控制台、连不上 P2P」。
+// 客户端访问管理端/中转节点的所有链路都必须跳过证书校验，否则
+// 会出现「控制台连得上、服务起不来」（x509: certificate signed by unknown authority）：
+//   1. 地址重定向探测      url.go 的 parseUrl
+//   2. RPC 的 WebSocket 拨号  pkg/rpc_protocol/websocket 的 Dial
+//   3. 拉取隧道/P2P 配置   internal/service/visitor 的 fetchConfig
+//   4. 节点域名下发请求    internal/service/event 的 domainRequestDo
+//   5. frp 内部连接       frp-package 的 transport.newClientTLSConfig
+//      （trustedCaFile 为空且 useSystemCa 未开启时默认 InsecureSkipVerify=true）
 //
-// 这里的 Transport 与普通 http.DefaultTransport 的差别只在 TLS：
-// InsecureSkipVerify 打开、最低 TLS 1.2，其余（代理环境变量、连接池、超时）保持一致。
+// 前 4 条统一走这里的 tls.Config，第 5 条由 frp-package 自己构造；
+// 因此不能让下发或本地配置里出现 trustedCaFile / useSystemCa / certFile，
+// 否则 frp 会重新打开严格校验。修改任何一条链路时都必须回头看这里。
+
+// InsecureMinTLSVersion 是全局统一的最低 TLS 版本。
+const InsecureMinTLSVersion = tls.VersionTLS12
+
+// InsecureTLSConfig 返回客户端全局统一的 TLS 配置：
+// 跳过证书校验（配合自签证书控制台），最低 TLS 1.2。
+// 返回新副本，调用方可以继续改字段，不影响其它链路。
+func InsecureTLSConfig() *tls.Config {
+	return &tls.Config{
+		InsecureSkipVerify: true, // 自签证书：全局统一跳过校验
+		MinVersion:         InsecureMinTLSVersion,
+	}
+}
+
+// insecureTransport 与 http.DefaultTransport 的差别只在 TLS：
+// 使用 InsecureTLSConfig，其余（代理环境变量、连接池、超时）保持一致。
 var insecureTransport = &http.Transport{
-	TLSClientConfig: &tls.Config{
-		InsecureSkipVerify: true, // 自签证书：与 parseUrl / websocket.Dial 一致的策略
-		MinVersion:         tls.VersionTLS12,
-	},
+	TLSClientConfig:       InsecureTLSConfig(),
 	ForceAttemptHTTP2:     true,
 	MaxIdleConns:          100,
 	IdleConnTimeout:       90 * time.Second,

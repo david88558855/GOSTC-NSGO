@@ -170,6 +170,18 @@ func (m XTCPProxyConfig) To() *v1.XTCPProxyConfig {
 	return &m.XTCPProxyConfig
 }
 
+// forceInsecureClientTLS 强制 frpc 到 frps 的连接跳过证书校验，
+// 与 internal/common 的全局 TLS 策略保持一致（自签证书也能连）。
+// frp 只有在 trustedCaFile 为空且 useSystemCa=false 时才跳过校验，
+// 下发配置里一旦带上这些字段就会重新开启严格校验，这里统一清掉。
+func forceInsecureClientTLS(cfg *v1.ClientCommonConfig) {
+	cfg.Transport.TLS.TrustedCaFile = ""
+	cfg.Transport.TLS.UseSystemCa = false
+	cfg.Transport.TLS.CertFile = ""
+	cfg.Transport.TLS.KeyFile = ""
+	cfg.Transport.TLS.ServerName = ""
+}
+
 type HostConfig struct {
 	Key       string // 唯一标识
 	BaseCfg   v1.ClientCommonConfig

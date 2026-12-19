@@ -57,12 +57,13 @@ func ProxyHandle(client *arpc.Client, callback func(key, updateTag string), chec
 		service.Del(req.Key)
 		time.Sleep(time.Second)
 		req.BaseCfg.Transport.ProxyURL = os.Getenv("GOSTC_TRANSPORT_PROXY_URL")
+		forceInsecureClientTLS(&req.BaseCfg)
 		svc, err := frpc.NewService(req.BaseCfg, proxyCfgs, nil)
 		if err != nil {
 			_ = c.Write(err)
 			return
 		}
-		if err := svc.Start(); err != nil {
+		if err := startFrpc(svc); err != nil {
 			_ = c.Write(err.Error())
 			return
 		}
